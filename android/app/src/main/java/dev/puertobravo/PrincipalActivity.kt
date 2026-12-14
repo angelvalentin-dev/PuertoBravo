@@ -27,16 +27,15 @@ import android.provider.OpenableColumns
 import android.text.InputFilter
 import android.text.InputType
 import android.util.Log
-import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.ViewGroup
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.widget.Button
 import android.widget.EditText
-import android.widget.LinearLayout
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -44,9 +43,9 @@ import kotlin.math.abs
 
 /**
  * Actividad principal de Puerto Bravo: Ley del Asfalto para Android.
- * Ejecuta el motor completo de la versión de Windows con gestos táctiles accesibles,
- * teclado físico 1:1, mandos Bluetooth/USB, audio 3D real, voz nativa multilingüe,
- * cuadro de texto nativo, manuales sin conexión e importación/exportación de archivos.
+ * Pantalla completa inmersiva sin botones superpuestos: todos los menús, ayudas, acciones y
+ * herramientas se integran directamente dentro del motor hablado del juego mediante gestos
+ * multitáctiles, teclado físico 1:1 o mando Bluetooth/USB.
  */
 class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
     companion object {
@@ -55,7 +54,6 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         private const val REQ_EXPORTAR = 702
     }
 
-    private val prefs by lazy { getSharedPreferences("puertobravo_android", MODE_PRIVATE) }
     private val bucle = Handler(Looper.getMainLooper())
     private val toques = Toques(::alGesto)
     private val gestorAudio by lazy { getSystemService(AudioManager::class.java) }
@@ -97,11 +95,12 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
     private var tiempo = 0L
     private var puntero = -1
     private var ultimoEstado = JSONObject()
-    private var ultimaEntradaId = -1
-    private var dialogoAbierto: AlertDialog? = null
+    private var dialogoTexto: AlertDialog? = null
     private var rutaExportarPendiente = ""
     private var receptorRegistrado = false
     private val ejesPrevios = HashMap<Int, Float>()
+    private val hatsPrevios = HashMap<Int, Boolean>()
+    private val mandosVistos = HashSet<Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -110,7 +109,8 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         volumeControlStream = AudioManager.STREAM_MUSIC
 
         pantalla = PantallaJuego(this, ::alGesto)
-        setContentView(construirVista())
+        setContentView(pantalla)
+        activarModoInmersivo()
 
         voz = VozAndroid(this) { texto ->
             bucle.post {
@@ -133,10 +133,18 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
                         pantalla.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
                     }
                 }
+            },
+            enSolicitarImportar = {
+                bucle.post { if (!isDestroyed) lanzarSelectorImportar() }
+            },
+            enSolicitarExportar = { ruta, nombre ->
+                bucle.post { if (!isDestroyed) lanzarSelectorExportar(ruta, nombre) }
+            },
+            enAplicarAjustes = { sens, ori ->
+                bucle.post { if (!isDestroyed) aplicarAjustesDesdePython(sens, ori) }
             }
         )
 
-        aplicarPreferenciasTactiles()
         registrarReceptorAuriculares()
         gestorEntrada?.registerInputDeviceListener(this, bucle)
         pantalla.setOnTouchListener { _, e -> procesarToque(e) }
@@ -145,49 +153,35 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         bucle.postDelayed({ detectarMandosConectados() }, 1200)
     }
 
-    private fun construirVista(): ViewGroup {
-        val raiz = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(7, 25, 39))
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-        raiz.addView(
-            pantalla,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        )
-
-        val barra = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.rgb(12, 32, 48))
-            setPadding(8, 6, 8, 6)
-        }
-
-        fun boton(etiqueta: String, descripcion: String, accion: () -> Unit): Button {
-            return Button(this).apply {
-                text = etiqueta
-                contentDescription = descripcion
-                setTextColor(Color.rgb(255, 224, 102))
-                setBackgroundColor(Color.rgb(20, 50, 74))
-                textSize = 13f
-                isAllCaps = false
-                setOnClickListener { accion() }
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(4, 2, 4, 2)
-                }
+    private fun activarModoInmersivo() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let { ctrl ->
+                ctrl.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                ctrl.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_FULLSCREEN
+                )
         }
+    }
 
-        barra.addView(boton("Acciones", "Abrir panel de todas las acciones y teclas") { mostrarPanelAcciones() })
-        barra.addView(boton("Ayuda F1", "Escuchar ayuda de la pantalla actual") { pulsarTeclaBreve(TecladoAndroid.K_F1) })
-        barra.addView(boton("Repetir", "Repetir el último mensaje") { pulsarTeclaBreve(TecladoAndroid.K_PERIOD) })
-        barra.addView(boton("Atrás", "Volver o abrir menú de pausa") { pulsarTeclaBreve(TecladoAndroid.K_ESCAPE) })
-
-        raiz.addView(barra, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return raiz
+    private fun aplicarAjustesDesdePython(sensibilidad: Int, orientacion: Int) {
+        val factor = listOf(1f, 1.45f, 0.7f)[sensibilidad.coerceIn(0, 2)]
+        toques.umbral = 36f / factor
+        val ori = listOf(
+            ActivityInfo.SCREEN_ORIENTATION_USER,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        )[orientacion.coerceIn(0, 2)]
+        if (requestedOrientation != ori) requestedOrientation = ori
     }
 
     private fun registrarReceptorAuriculares() {
@@ -205,25 +199,12 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         }
     }
 
-    private fun aplicarPreferenciasTactiles() {
-        val sens = listOf(1f, 1.45f, 0.7f)[prefs.getInt("sensibilidad", 0).coerceIn(0, 2)]
-        toques.umbral = 36f / sens
-        val ori = listOf(
-            ActivityInfo.SCREEN_ORIENTATION_USER,
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        )[prefs.getInt("orientacion", 0).coerceIn(0, 2)]
-        if (requestedOrientation != ori) requestedOrientation = ori
-        if (motor.estaListo()) {
-            motor.configurarTactil(prefs.getBoolean("marcha_auto", false), prefs.getBoolean("correr", false))
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         vivo = true
         voz.activa = true
         tiempo = SystemClock.uptimeMillis()
+        activarModoInmersivo()
         bucle.post(reloj)
         if (hasWindowFocus()) recuperarFocoAudio()
     }
@@ -232,9 +213,10 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         super.onWindowFocusChanged(hasFocus)
         if (!vivo) return
         if (hasFocus) {
+            activarModoInmersivo()
             recuperarFocoAudio()
             if (motor.estaListo()) motor.foco(true)
-        } else if (dialogoAbierto == null || dialogoAbierto?.isShowing != true) {
+        } else if (dialogoTexto?.isShowing != true) {
             alPerderFocoAudio()
         }
     }
@@ -263,8 +245,8 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     override fun onDestroy() {
-        dialogoAbierto?.dismiss()
-        dialogoAbierto = null
+        dialogoTexto?.dismiss()
+        dialogoTexto = null
         if (receptorRegistrado) {
             try { unregisterReceiver(receptorAuriculares) } catch (_: Exception) {}
             receptorRegistrado = false
@@ -279,13 +261,15 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         toques.cancelar()
+        activarModoInmersivo()
         pantalla.invalidate()
     }
 
     @Deprecated("Compatibilidad con Android 8+")
     override fun onBackPressed() {
-        if (dialogoAbierto?.isShowing == true) {
-            dialogoAbierto?.dismiss()
+        if (dialogoTexto?.isShowing == true) {
+            dialogoTexto?.dismiss()
+            activarModoInmersivo()
             return
         }
         if (motor.estaListo()) {
@@ -302,31 +286,21 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
             finish()
             return
         }
+        if (estado.has("sensibilidad_tactil") && estado.has("orientacion_pantalla")) {
+            aplicarAjustesDesdePython(
+                estado.optInt("sensibilidad_tactil", 0),
+                estado.optInt("orientacion_pantalla", 0)
+            )
+        }
         pantalla.actualizarDesdeEstado(estado)
         pantalla.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
-
-        // Si se ha abierto una pantalla EntradaTexto, abrir automáticamente el cuadro de texto nativo
-        val entrada = estado.optJSONObject("entrada_texto")
-        if (entrada != null) {
-            val id = entrada.optInt("id", -1)
-            if (id != ultimaEntradaId) {
-                ultimaEntradaId = id
-                mostrarDialogoTexto(
-                    titulo = entrada.optString("titulo", "Escribir"),
-                    inicial = entrada.optString("texto", ""),
-                    maximo = entrada.optInt("maximo", 120),
-                    secreto = entrada.optBoolean("secreto", false),
-                    propuestas = entrada.optJSONArray("propuestas")
-                )
-            }
-        }
     }
 
     private fun alRecibirError(mensaje: String) {
         pantalla.titulo = "ERROR"
         pantalla.principal = "No se pudo iniciar el juego"
         pantalla.detalle = mensaje
-        pantalla.gesto = "Pulsa Atrás para cerrar o toca Acciones para reintentar."
+        pantalla.gesto = "Pulsa Atrás para cerrar."
         pantalla.invalidate()
         voz.hablar(mensaje, true)
     }
@@ -352,11 +326,12 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
 
     private fun alGesto(orden: Orden, dx: Float) {
         if (!vivo) return
-        if (orden == Orden.MENU) {
-            mostrarPanelAcciones()
+        if (!motor.estaListo()) {
+            if (orden == Orden.TOQUE3 || orden == Orden.ARRIBA3) {
+                voz.hablar("Puerto Bravo todavía está cargando. Espera unos segundos.", true)
+            }
             return
         }
-        if (!motor.estaListo()) return
         if (orden == Orden.DOBLE) vibrarCorto(18)
         motor.gesto(orden, dx)
     }
@@ -424,7 +399,6 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
             val rt = maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS))
             enviarEje(4, lt)
             enviarEje(5, rt)
-            // Cruceta analógica (HAT)
             val hx = event.getAxisValue(MotionEvent.AXIS_HAT_X)
             val hy = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
             enviarHat(13, hx < -0.5f)
@@ -445,7 +419,6 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         }
     }
 
-    private val hatsPrevios = HashMap<Int, Boolean>()
     private fun enviarHat(boton: Int, abajo: Boolean) {
         if (hatsPrevios[boton] != abajo) {
             hatsPrevios[boton] = abajo
@@ -459,7 +432,6 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
             (s and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
     }
 
-    private val mandosVistos = HashSet<Int>()
     private fun asegurarMandoRegistrado(dev: InputDevice?) {
         if (dev == null || !motor.estaListo()) return
         if (mandosVistos.add(dev.id)) {
@@ -498,148 +470,15 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onInputDeviceChanged(deviceId: Int) {}
 
-    // ------------------------------------------------------------------ panel de acciones rápidas y teclado virtual
-    private fun mostrarPanelAcciones() {
-        if (!motor.estaListo()) {
-            voz.hablar("Puerto Bravo todavía está cargando. Espera unos segundos.", true)
-            return
-        }
-        motor.consultarAccionesRapidas { jsonStr ->
-            val cats = try { JSONArray(jsonStr) } catch (_: Exception) { JSONArray() }
-            val titulos = mutableListOf<String>()
-            for (i in 0 until cats.length()) {
-                titulos.add(cats.getJSONObject(i).optString("titulo", "Acciones"))
-            }
-            titulos.add("Teclado virtual completo")
-            titulos.add("Herramientas de Android (importar, exportar, manual y gestos)")
-
-            mostrarDialogoLista("Panel de acciones de Puerto Bravo", titulos) { idx ->
-                when {
-                    idx < cats.length() -> {
-                        val cat = cats.getJSONObject(idx)
-                        val arr = cat.optJSONArray("acciones") ?: JSONArray()
-                        val nombres = mutableListOf<String>()
-                        for (j in 0 until arr.length()) {
-                            val o = arr.getJSONObject(j)
-                            nombres.add("${o.optString("nombre")} — ${o.optString("pista")}")
-                        }
-                        mostrarDialogoLista(cat.optString("titulo", "Acciones"), nombres) { j ->
-                            val o = arr.getJSONObject(j)
-                            val key = o.optInt("key")
-                            val mod = o.optInt("mod", 0)
-                            val pulsoMs = (o.optDouble("pulso", 0.06) * 1000.0).toLong().coerceAtLeast(50L)
-                            motor.tecla(key, mod, "", true)
-                            bucle.postDelayed({ if (motor.estaListo()) motor.tecla(key, mod, "", false) }, pulsoMs)
-                        }
-                    }
-                    idx == cats.length() -> mostrarTecladoVirtual()
-                    else -> mostrarHerramientasAndroid()
-                }
-            }
-        }
-    }
-
-    private fun mostrarTecladoVirtual() {
-        val opciones = mutableListOf<Pair<String, Int>>()
-        opciones.add("Intro (Entrar / Aceptar)" to TecladoAndroid.K_RETURN)
-        opciones.add("Espacio (Atacar / Freno mano)" to TecladoAndroid.K_SPACE)
-        opciones.add("Escape (Pausa / Volver)" to TecladoAndroid.K_ESCAPE)
-        opciones.add("Tabulador (Radar)" to TecladoAndroid.K_TAB)
-        opciones.add("Flecha Arriba" to TecladoAndroid.K_UP)
-        opciones.add("Flecha Abajo" to TecladoAndroid.K_DOWN)
-        opciones.add("Flecha Izquierda" to TecladoAndroid.K_LEFT)
-        opciones.add("Flecha Derecha" to TecladoAndroid.K_RIGHT)
-        for (i in 1..12) opciones.add("F$i" to (TecladoAndroid.K_F1 + i - 1))
-        for (c in 'A'..'Z') opciones.add("Letra $c" to (TecladoAndroid.K_a + (c - 'A')))
-        for (d in '0'..'9') opciones.add("Número $d" to (TecladoAndroid.K_0 + (d - '0')))
-        opciones.add("Coma (,)" to TecladoAndroid.K_COMMA)
-        opciones.add("Punto (.)" to TecladoAndroid.K_PERIOD)
-        opciones.add("Inicio (Home)" to TecladoAndroid.K_HOME)
-        opciones.add("Fin (End)" to TecladoAndroid.K_END)
-        opciones.add("Retroceder página (Re Pág)" to TecladoAndroid.K_PAGEUP)
-        opciones.add("Avanzar página (Av Pág)" to TecladoAndroid.K_PAGEDOWN)
-        opciones.add("Retroceso (Backspace)" to TecladoAndroid.K_BACKSPACE)
-
-        mostrarDialogoLista("Teclado virtual", opciones.map { it.first }) { idx ->
-            pulsarTeclaBreve(opciones[idx].second)
-        }
-    }
-
-    private fun mostrarHerramientasAndroid() {
-        val marchaAuto = prefs.getBoolean("marcha_auto", false)
-        val correr = prefs.getBoolean("correr", false)
-        val sensNombres = listOf("Normal", "Alta", "Baja")
-        val sensIdx = prefs.getInt("sensibilidad", 0).coerceIn(0, 2)
-        val oriNombres = listOf("Automática", "Vertical", "Horizontal")
-        val oriIdx = prefs.getInt("orientacion", 0).coerceIn(0, 2)
-
-        val opciones = listOf(
-            "Modo caminar: ${if (marchaAuto) "Automático (deslizar arriba)" else "Mantener pulsado"}",
-            "Correr al andar táctil: ${if (correr) "Sí" else "No"}",
-            "Sensibilidad de gestos: ${sensNombres[sensIdx]}",
-            "Orientación de pantalla: ${oriNombres[oriIdx]}",
-            "Abrir manual de Puerto Bravo sin conexión",
-            "Importar partida, mod, pack de sonidos o música",
-            "Exportar una partida guardada"
-        )
-        mostrarDialogoLista("Herramientas de Android", opciones) { idx ->
-            when (idx) {
-                0 -> {
-                    val nuevo = !marchaAuto
-                    prefs.edit().putBoolean("marcha_auto", nuevo).apply()
-                    aplicarPreferenciasTactiles()
-                    voz.hablar(if (nuevo) "Caminar automático activado." else "Caminar manteniendo pulsado activado.", true)
-                }
-                1 -> {
-                    val nuevo = !correr
-                    prefs.edit().putBoolean("correr", nuevo).apply()
-                    aplicarPreferenciasTactiles()
-                    voz.hablar(if (nuevo) "Correr activado." else "Correr desactivado.", true)
-                }
-                2 -> {
-                    val nuevo = (sensIdx + 1) % 3
-                    prefs.edit().putInt("sensibilidad", nuevo).apply()
-                    aplicarPreferenciasTactiles()
-                    voz.hablar("Sensibilidad de gestos: ${sensNombres[nuevo]}.", true)
-                }
-                3 -> {
-                    val nuevo = (oriIdx + 1) % 3
-                    prefs.edit().putInt("orientacion", nuevo).apply()
-                    aplicarPreferenciasTactiles()
-                    voz.hablar("Orientación: ${oriNombres[nuevo]}.", true)
-                }
-                4 -> motor.consultarManual { ruta ->
-                    if (ruta.isNotBlank()) abrirExterno(ruta)
-                    else voz.hablar("No se encontró el manual local.", true)
-                }
-                5 -> lanzarSelectorImportar()
-                6 -> elegirPartidaParaExportar()
-            }
-        }
-    }
-
-    private fun mostrarDialogoLista(titulo: String, items: List<String>, alElegir: (Int) -> Unit) {
-        dialogoAbierto?.dismiss()
-        val d = AlertDialog.Builder(this)
-            .setTitle(titulo)
-            .setItems(items.toTypedArray()) { _, which -> alElegir(which) }
-            .setNegativeButton("Cerrar", null)
-            .create()
-        dialogoAbierto = d
-        d.show()
-    }
-
-    // ------------------------------------------------------------------ cuadro de texto nativo
+    // ------------------------------------------------------------------ teclado nativo solo para texto libre
     private fun abrirDialogoTextoDesdePython(titulo: String, inicial: String, maximo: Int, secreto: Boolean) {
         bucle.post {
-            if (!isDestroyed) mostrarDialogoTexto(titulo, inicial, maximo, secreto, null)
+            if (!isDestroyed) mostrarDialogoTexto(titulo, inicial, maximo, secreto)
         }
     }
 
-    private fun mostrarDialogoTexto(
-        titulo: String, inicial: String, maximo: Int, secreto: Boolean, propuestas: JSONArray?
-    ) {
-        dialogoAbierto?.dismiss()
+    private fun mostrarDialogoTexto(titulo: String, inicial: String, maximo: Int, secreto: Boolean) {
+        dialogoTexto?.dismiss()
         val edit = EditText(this).apply {
             setText(inicial)
             setSelection(inicial.length)
@@ -651,7 +490,7 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
             }
             contentDescription = titulo
         }
-        val builder = AlertDialog.Builder(this)
+        val d = AlertDialog.Builder(this)
             .setTitle(titulo)
             .setView(edit)
             .setPositiveButton("Aceptar") { _, _ ->
@@ -663,17 +502,15 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
             .setOnCancelListener {
                 motor.cancelarTexto()
             }
-        if (propuestas != null && propuestas.length() > 0) {
-            builder.setNeutralButton("Propuestas") { _, _ ->
-                val lista = (0 until propuestas.length()).map { propuestas.optString(it) }
-                mostrarDialogoLista("Elige una propuesta", lista) { idx ->
-                    motor.aceptarTexto(lista[idx])
-                }
-            }
+            .create()
+        d.setOnDismissListener {
+            dialogoTexto = null
+            activarModoInmersivo()
         }
-        val d = builder.create()
-        dialogoAbierto = d
+        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialogoTexto = d
         d.show()
+        edit.requestFocus()
     }
 
     // ------------------------------------------------------------------ archivos SAF y manuales
@@ -688,7 +525,7 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
                     if (f.isFile && (destino.endsWith(".html", true) || destino.endsWith(".htm", true))) {
                         startActivity(Intent(this, VisorDocActivity::class.java).putExtra("ruta", f.absolutePath))
                     } else {
-                        voz.hablar("Carpeta de Puerto Bravo: ${f.name}. Usa Herramientas de Android para importar o exportar.", true)
+                        voz.hablar("Carpeta de Puerto Bravo: ${f.name}. Usa Herramientas de Android dentro del menú del juego para importar o exportar.", true)
                     }
                 }
             } catch (e: Exception) {
@@ -712,30 +549,18 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         }
     }
 
-    private fun elegirPartidaParaExportar() {
-        motor.consultarPartidas { jsonStr ->
-            val arr = try { JSONArray(jsonStr) } catch (_: Exception) { JSONArray() }
-            if (arr.length() == 0) {
-                voz.hablar("Todavía no hay partidas guardadas para exportar.", true)
-                return@consultarPartidas
-            }
-            val nombres = (0 until arr.length()).map { arr.getJSONObject(it).optString("nombre") }
-            mostrarDialogoLista("Elige la partida a exportar", nombres) { idx ->
-                val obj = arr.getJSONObject(idx)
-                rutaExportarPendiente = obj.optString("ruta")
-                val nombre = obj.optString("nombre", "partida.json")
-                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/octet-stream"
-                    putExtra(Intent.EXTRA_TITLE, nombre)
-                }
-                try {
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(intent, REQ_EXPORTAR)
-                } catch (_: ActivityNotFoundException) {
-                    voz.hablar("Selector de archivos no disponible.", true)
-                }
-            }
+    private fun lanzarSelectorExportar(ruta: String, nombre: String) {
+        rutaExportarPendiente = ruta
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, nombre.ifBlank { "partida.json" })
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_EXPORTAR)
+        } catch (_: ActivityNotFoundException) {
+            voz.hablar("Selector de archivos no disponible.", true)
         }
     }
 

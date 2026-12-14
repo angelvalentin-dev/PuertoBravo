@@ -10,12 +10,13 @@ Aplicación completa de **Puerto Bravo: Ley del Asfalto** para Android (API 26 e
 - **Audio 3D real**: el mezclador espacial de `juego/audio.py` (ITD, atenuación por distancia, filtro posterior, oclusión, Doppler, radio, música ambiental, voces grabadas y packs de sonidos) sale en tiempo real por `AudioTrack` a 44 100 Hz estéreo. Los archivos FLAC, OGG, MP3 y WAV se decodifican nativamente con `MediaExtractor` y `MediaCodec`.
 - **Voz multilingüe y lector de pantalla**: `VozAndroid` conecta `juego/voz.py` con Android `TextToSpeech` (ajustando velocidad, tono, volumen e idioma automáticamente) e informa del estado `hablando()` para que los diálogos continuos avancen solos. Incluye respaldo para TalkBack/Jieshuo y avisos de accesibilidad.
 - **Todos los controles**:
-  - **Gestos táctiles accesibles** adaptados al contexto (menús, escenas, cuadros de texto, a pie, al volante y pantallas especiales), más **barra inferior accesible** (Acciones, Ayuda F1, Repetir, Atrás).
-  - **Panel de acciones rápidas** (toque con tres dedos o botón *Acciones*) con todas las categorías y atajos de Windows + **Teclado virtual completo** (A–Z, 0–9, F1–F12, flechas, Intro, Espacio, Tab, Escape, Re/Av Pág, Inicio, Fin).
+  - **Pantalla inmersiva sin botones superpuestos**: toda la pantalla es superficie de gestos (manteniendo la franja inferior solo como texto informativo para baja visión) y ocultando la barra del sistema Android mientras juegas.
+  - **Gestos táctiles accesibles de 1, 2 y 3 dedos** adaptados al contexto (menús, escenas, cuadros de texto, a pie en modo brújula o con giros, conducción asistida/libre por niveles o pedal, barcos, vuelo, explorador de mapa y minijuegos), con reasignación completa de gestos de 2 y 3 dedos.
+  - **Menús hablados integrados dentro del juego** (sin `AlertDialog` ni tener que encender el lector de pantalla): **Menú de acciones rápidas** (toque con tres dedos), **Menú de ayudas y guía táctil** (tres dedos hacia arriba), **Teclado virtual completo**, **Controles táctiles y herramientas de Android** (también dentro de *Opciones*), **Exportar partida** y **Propuestas de texto**.
   - **Teclado físico Bluetooth/USB** con mapeo 1:1 de todas las teclas de Windows.
   - **Mando Bluetooth/USB** (Xbox, PlayStation y compatibles) conectado a `juego/mando.py`, con vibración en el mando y en el propio teléfono.
-- **Cuadro de texto nativo, manuales sin conexión y archivos**:
-  - Cada `EntradaTexto` abre el cuadro de edición nativo de Android (compatible con teclado en pantalla, dictado por voz, TalkBack/Jieshuo y propuestas rápidas).
+- **Texto libre, manuales sin conexión y archivos**:
+  - En `EntradaTexto` las propuestas se eligen directamente en un menú hablado del juego; el teclado nativo de Android solo se abre con doble toque cuando quieres escribir texto libre.
   - Los manuales HTML se abren sin conexión en `VisorDocActivity`.
   - Importación y exportación de partidas (`.json`/`.pbs`), mods (`.json`/`.pbm`), música propia (`Mi música`) y packs de sonidos (`.zip`) mediante el selector de archivos de Android (SAF).
 - **Pantalla para baja visión**: aplica en vivo los temas de colores y tamaños de letra elegidos en *Opciones → Pantalla para baja visión*.

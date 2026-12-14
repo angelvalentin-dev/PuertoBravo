@@ -127,6 +127,39 @@ def pedir_texto_nativo(titulo, inicial="", maximo=120, secreto=False):
     return False
 
 
+def solicitar_importar():
+    h = _host
+    if h is not None and hasattr(h, "solicitarImportar"):
+        try:
+            h.solicitarImportar()
+            return True
+        except Exception:
+            return False
+    return False
+
+
+def solicitar_exportar(ruta, nombre):
+    h = _host
+    if h is not None and hasattr(h, "solicitarExportar"):
+        try:
+            h.solicitarExportar(str(ruta), str(nombre))
+            return True
+        except Exception:
+            return False
+    return False
+
+
+def aplicar_ajustes_android(sensibilidad, orientacion):
+    h = _host
+    if h is not None and hasattr(h, "aplicarAjustesAndroid"):
+        try:
+            h.aplicarAjustesAndroid(int(sensibilidad), int(orientacion))
+            return True
+        except Exception:
+            return False
+    return False
+
+
 def registrar_stream(stream):
     global _stream_activo
     with _lock:

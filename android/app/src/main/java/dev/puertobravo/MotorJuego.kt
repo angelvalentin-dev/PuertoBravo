@@ -24,7 +24,10 @@ class HostAndroid(
     private val enVibrar: (Double, Double, Int) -> Unit,
     private val enAbrirExterno: (String) -> Boolean,
     private val enPedirTexto: (String, String, Int, Boolean) -> Unit,
-    private val enBraille: (String) -> Unit
+    private val enBraille: (String) -> Unit,
+    private val enSolicitarImportar: () -> Unit,
+    private val enSolicitarExportar: (String, String) -> Unit,
+    private val enAplicarAjustes: (Int, Int) -> Unit
 ) {
     fun hablar(texto: String, interrumpir: Boolean) = voz.hablar(texto, interrumpir)
     fun callar() = voz.callar()
@@ -54,6 +57,13 @@ class HostAndroid(
         enPedirTexto(titulo, inicial, maximo, secreto)
     }
 
+    fun solicitarImportar() = enSolicitarImportar()
+
+    fun solicitarExportar(ruta: String, nombre: String) = enSolicitarExportar(ruta, nombre)
+
+    fun aplicarAjustesAndroid(sensibilidad: Int, orientacion: Int) =
+        enAplicarAjustes(sensibilidad, orientacion)
+
     fun iniciarAudio(sr: Int, canales: Int, bloque: Int) = audio.iniciar(sr, canales, bloque)
     fun detenerAudio() = audio.detener()
 
@@ -75,7 +85,10 @@ class MotorJuego(
     private val enVibrar: (Double, Double, Int) -> Unit,
     private val enAbrirExterno: (String) -> Boolean,
     private val enPedirTexto: (String, String, Int, Boolean) -> Unit,
-    private val enBraille: (String) -> Unit
+    private val enBraille: (String) -> Unit,
+    private val enSolicitarImportar: () -> Unit = {},
+    private val enSolicitarExportar: (String, String) -> Unit = { _, _ -> },
+    private val enAplicarAjustes: (Int, Int) -> Unit = { _, _ -> }
 ) {
     private val appCtx = context.applicationContext
     private val principal = Handler(Looper.getMainLooper())
@@ -99,7 +112,8 @@ class MotorJuego(
     }
 
     private val host = HostAndroid(
-        appCtx, voz, audio, enVibrar, enAbrirExterno, enPedirTexto, enBraille
+        appCtx, voz, audio, enVibrar, enAbrirExterno, enPedirTexto, enBraille,
+        enSolicitarImportar, enSolicitarExportar, enAplicarAjustes
     )
 
     fun iniciar() {

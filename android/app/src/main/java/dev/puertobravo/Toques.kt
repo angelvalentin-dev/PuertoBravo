@@ -6,12 +6,13 @@ import kotlin.math.max
 enum class Orden {
     TOCAR, DOBLE, MANTENER, SOLTAR, ARRASTRE,
     IZQUIERDA, DERECHA, ARRIBA, ABAJO,
-    IZQUIERDA2, DERECHA2, ARRIBA2, ABAJO2, TOQUE2, MENU
+    IZQUIERDA2, DERECHA2, ARRIBA2, ABAJO2, TOQUE2,
+    IZQUIERDA3, DERECHA3, ARRIBA3, ABAJO3, TOQUE3
 }
 
 /**
  * Reconocedor multitáctil en dp con reloj en milisegundos.
- * Diseñado para uso cómodo con lectores de pantalla pausados y sin dependencias de vista.
+ * Distingue gestos de 1, 2 y 3 dedos (toque y deslizamiento en 4 direcciones) sin dependencias de vista.
  */
 class Toques(val enviar: (Orden, Float) -> Unit) {
     var umbral = 36f
@@ -75,14 +76,16 @@ class Toques(val enviar: (Orden, Float) -> Unit) {
         val horizontal = abs(dx) > abs(dy)
         val orden = when {
             sostenido -> Orden.SOLTAR
-            n >= 3 -> Orden.MENU
             max(abs(dx), abs(dy)) >= umbral -> when {
+                n >= 3 && horizontal -> if (dx < 0) Orden.IZQUIERDA3 else Orden.DERECHA3
+                n >= 3 -> if (dy < 0) Orden.ARRIBA3 else Orden.ABAJO3
                 n == 2 && horizontal -> if (dx < 0) Orden.IZQUIERDA2 else Orden.DERECHA2
                 n == 2 -> if (dy < 0) Orden.ARRIBA2 else Orden.ABAJO2
                 horizontal -> if (dx < 0) Orden.IZQUIERDA else Orden.DERECHA
                 else -> if (dy < 0) Orden.ARRIBA else Orden.ABAJO
             }
             desplazado -> return
+            n >= 3 -> Orden.TOQUE3
             n == 2 -> Orden.TOQUE2
             doble -> Orden.DOBLE
             else -> {

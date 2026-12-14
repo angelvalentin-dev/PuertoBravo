@@ -47,6 +47,9 @@ class _HostFalso:
         self.audio_iniciado = None
         self.audio_detenido = False
         self.textos_pedidos = []
+        self.importaciones_pedidas = 0
+        self.exportaciones_pedidas = []
+        self.ajustes_android = []
 
     def hablar(self, txt, intr):
         self.hablados.append((txt, bool(intr)))
@@ -81,6 +84,18 @@ class _HostFalso:
         self.textos_pedidos.append((titulo, inicial, maximo, secreto))
         return True
 
+    def solicitarImportar(self):
+        self.importaciones_pedidas += 1
+        return True
+
+    def solicitarExportar(self, ruta, nombre):
+        self.exportaciones_pedidas.append((ruta, nombre))
+        return True
+
+    def aplicarAjustesAndroid(self, sensibilidad, orientacion):
+        self.ajustes_android.append((sensibilidad, orientacion))
+        return True
+
     def iniciarAudio(self, sr, ch, blk):
         self.audio_iniciado = (sr, ch, blk)
 
@@ -111,6 +126,22 @@ def _preparar_data_temporal():
 
 
 class TestShimsYMotorReal(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp_dir, cls._data_dir = _preparar_data_temporal()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls._tmp_dir, ignore_errors=True)
+
+    def _limpiar_estado_temporal(self):
+        for sub in ("config", "partidas", "mods", os.path.join("radio", "mi_musica")):
+            ruta = os.path.join(self._data_dir, sub)
+            if os.path.isdir(ruta) and not os.path.islink(ruta):
+                shutil.rmtree(ruta, ignore_errors=True)
+            if not os.path.islink(ruta):
+                os.makedirs(ruta, exist_ok=True)
+
     def test_soundfile_wav_lectura_escritura_y_seek(self):
         with tempfile.TemporaryDirectory() as d:
             ruta = os.path.join(d, "prueba.wav")
@@ -164,7 +195,8 @@ class TestShimsYMotorReal(unittest.TestCase):
         self.assertEqual(ch, 1)
 
     def test_flujo_completo_motor_real(self):
-        tmp, data_dir = _preparar_data_temporal()
+        self._limpiar_estado_temporal()
+        tmp, data_dir = self._tmp_dir, self._data_dir
         host = _HostFalso()
         puente = puente_android.PuentePuertoBravo()
         try:
@@ -284,7 +316,243 @@ class TestShimsYMotorReal(unittest.TestCase):
             self.assertIn("rechazado", puente.importar_archivo(f_zip, "malicioso.zip"))
         finally:
             puente.cerrar()
-            shutil.rmtree(tmp, ignore_errors=True)
+
+    def _arrancar_en_partida(self):
+        self._limpiar_estado_temporal()
+        tmp, data_dir = self._tmp_dir, self._data_dir
+        host = _HostFalso()
+        puente = puente_android.PuentePuertoBravo()
+        os.environ.pop("PUERTOBRAVO_IDIOMA", None)
+        st = json.loads(puente.iniciar(data_dir, "es_ES", host, pruebas=False))
+        if "Asistente" in st["titulo"]:
+            idx_skip = next((i for i, m in enumerate(st["menus"]) if "Saltar" in m), 1)
+            st = json.loads(puente.elegir_opcion_menu(idx_skip))
+        idx_nueva = next(i for i, m in enumerate(st["menus"]) if "Nueva partida" in m)
+        puente.elegir_opcion_menu(idx_nueva)
+        puente.gesto("DOBLE")  # personaje
+        puente.gesto("DOBLE")  # género
+        st = json.loads(puente.gesto("ABAJO2"))  # saltar intro
+        if st["contexto"] == "menu" and "tutorial" in st["titulo"].lower():
+            st = json.loads(puente.elegir_opcion_menu(1))
+        if st["contexto"] == "dialogo":
+            st = json.loads(puente.gesto("ABAJO2"))
+        return tmp, data_dir, host, puente, st
+
+    def test_menus_integrados_ayudas_opciones_y_gestos_personalizables(self):
+        tmp, data_dir, host, puente, st = self._arrancar_en_partida()
+        try:
+            self.assertEqual(st["contexto"], "pie")
+
+            # 1) Toque con 3 dedos abre el menú integrado Acciones dentro del motor hablado
+            st_acc = json.loads(puente.gesto("TOQUE3"))
+            self.assertEqual(st_acc["contexto"], "menu")
+            self.assertEqual(st_acc["titulo"], "Acciones de Puerto Bravo")
+            self.assertTrue(any("Ayudas" in m for m in st_acc["menus"]))
+            self.assertTrue(any("Teclado virtual" in m for m in st_acc["menus"]))
+            self.assertTrue(any("Herramientas" in m for m in st_acc["menus"]))
+
+            # Volver a pie con 2 dedos abajo
+            st_pie = json.loads(puente.gesto("ABAJO2"))
+            self.assertEqual(st_pie["contexto"], "pie")
+
+            # 2) 3 dedos arriba abre el menú integrado de Ayudas y asistencias
+            st_ayu = json.loads(puente.gesto("ARRIBA3"))
+            self.assertEqual(st_ayu["contexto"], "menu")
+            self.assertEqual(st_ayu["titulo"], "Ayudas y asistencias")
+            n_voz = len(host.hablados)
+            st_guia = json.loads(puente.elegir_opcion_menu(0))  # Escuchar guía táctil
+            self.assertEqual(st_guia["contexto"], "pie")
+            ultimo_hablado = host.hablados[-1][0].lower()
+            self.assertGreater(len(host.hablados), n_voz)
+            self.assertIn("desliza", ultimo_hablado)
+
+            # 3) Verificar sección de Controles táctiles integrada dentro de Opciones del juego
+            puente.gesto("ABAJO2")  # Menú de pausa
+            st_pausa = json.loads(puente.estado_json())
+            idx_op = next(i for i, m in enumerate(st_pausa["menus"]) if m.startswith("Opciones"))
+            st_op = json.loads(puente.elegir_opcion_menu(idx_op))
+            self.assertTrue(any("Android" in m for m in st_op["menus"]))
+
+            # Entrar a Controles táctiles -> Personalizar gestos
+            idx_and = next(i for i, m in enumerate(st_op["menus"]) if "Android" in m)
+            st_herr = json.loads(puente.elegir_opcion_menu(idx_and))
+            idx_pers = next(i for i, m in enumerate(st_herr["menus"]) if "Personalizar gestos" in m)
+            st_gest = json.loads(puente.elegir_opcion_menu(idx_pers))
+            self.assertEqual(st_gest["titulo"], "Personalizar gestos")
+
+            # Proteger que no se pueda quitar el único gesto de Acciones (TOQUE3)
+            st_sel = json.loads(puente.elegir_opcion_menu(0))  # TOQUE3
+            idx_estado = next(i for i, m in enumerate(st_sel["menus"]) if m.startswith("Estado del personaje"))
+            puente.elegir_opcion_menu(idx_estado)
+            self.assertIn("acciones", puente._ajustes["gestos"].values())
+            puente.gesto("ABAJO2")  # cerrar submenú TOQUE3
+
+            # Reasignar IZQUIERDA3 a Guardar rápido y comprobar persistencia en android_tactil.json
+            idx_izq3 = next(i for i, m in enumerate(st_gest["menus"]) if "Tres dedos a la izquierda" in m)
+            st_sel3 = json.loads(puente.elegir_opcion_menu(idx_izq3))
+            idx_save = next(i for i, m in enumerate(st_sel3["menus"]) if m.startswith("Guardado rápido"))
+            puente.elegir_opcion_menu(idx_save)
+            self.assertEqual(puente._ajustes["gestos"]["IZQUIERDA3"], "guardar_rapido")
+            ruta_cfg = os.path.join(data_dir, "config", "android_tactil.json")
+            self.assertTrue(os.path.isfile(ruta_cfg))
+            with open(ruta_cfg, encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["gestos"]["IZQUIERDA3"], "guardar_rapido")
+
+            # Restablecer gestos de serie
+            st_gest2 = json.loads(puente.estado_json())
+            idx_rest = next(i for i, m in enumerate(st_gest2["menus"]) if "Restablecer" in m)
+            puente.elegir_opcion_menu(idx_rest)
+            self.assertEqual(puente._ajustes["gestos"]["IZQUIERDA3"], "extra_izq")
+
+            # 4) Exportar partida desde el menú hablado integrado (sin AlertDialog)
+            puente.gesto("ABAJO2")  # volver a Herramientas de Android
+            puente.gesto("ABAJO2")  # volver a Opciones
+            puente.gesto("ABAJO2")  # volver a Pausa
+            puente.gesto("ABAJO2")  # volver a pie
+            puente.tecla(pygame.K_F5, 0, "", True)
+            puente.tecla(pygame.K_F5, 0, "", False)
+            st_acc2 = json.loads(puente.gesto("TOQUE3"))
+            idx_h2 = next(i for i, m in enumerate(st_acc2["menus"]) if "Herramientas" in m)
+            st_herr2 = json.loads(puente.elegir_opcion_menu(idx_h2))
+            idx_exp = next(i for i, m in enumerate(st_herr2["menus"]) if "Exportar" in m)
+            st_exp = json.loads(puente.elegir_opcion_menu(idx_exp))
+            self.assertEqual(st_exp["titulo"], "Exportar partida")
+            puente.elegir_opcion_menu(0)
+            self.assertEqual(len(host.exportaciones_pedidas), 1)
+        finally:
+            puente.cerrar()
+
+    def test_conduccion_niveles_pedal_asistida_y_libre(self):
+        tmp, data_dir, host, puente, st = self._arrancar_en_partida()
+        try:
+            p = puente.app.partida
+            p.app.cfg["conduccion"] = "asistida"
+            p.app.cfg["piloto_gps"] = False
+            # Colocar un coche real junto al jugador en un cruce de la calle y subir como un jugador real
+            from juego import mundo as M
+            p.app.cfg["motor_al_subir"] = True
+            via_x = round(p.j.x / M.B) * M.B
+            via_y = round(p.j.y / M.B) * M.B
+            p.j.x, p.j.y = float(via_x), float(via_y)
+            v = p.crear_vehiculo("utilitario", float(via_x), float(via_y), 0, ia=None)
+            v.puente = False
+            v.mio = True
+            puente.tecla(pygame.K_f, 0, "f", True)
+            puente.tecla(pygame.K_f, 0, "f", False)
+            puente.paso(0.05)
+            self.assertIs(p.j.veh, v)
+            self.assertTrue(any("Controles táctiles" in txt for txt, _ in host.hablados[-4:]))
+
+            # Modo niveles por defecto: subir a nivel 2 y mantener velocidad estable
+            st2 = json.loads(puente.gesto("ARRIBA"))
+            self.assertEqual(st2["nivel_coche"], 1)
+            st2 = json.loads(puente.gesto("ARRIBA"))
+            self.assertEqual(st2["nivel_coche"], 2)
+            for _ in range(30):
+                puente.paso(0.05)
+            self.assertGreater(v.vel, 3.0)
+
+            # En asistida: deslizar derecha pone intermitente y ARRASTRE NO lo quita por accidente
+            puente.gesto("DERECHA")
+            self.assertEqual(v.giro, 1)
+            puente.gesto("ARRASTRE", 85.0)
+            self.assertEqual(v.giro, 1)
+
+            # Un toque acciona freno de mano y detiene el vehículo
+            st_freno = json.loads(puente.gesto("TOCAR"))
+            self.assertEqual(st_freno["nivel_coche"], 0)
+            for _ in range(35):
+                puente.paso(0.05)
+            self.assertLess(abs(v.vel), 0.5)
+
+            # Estando parado en nivel 0, deslizar abajo mete marcha atrás
+            st_rev = json.loads(puente.gesto("ABAJO"))
+            self.assertEqual(st_rev["nivel_coche"], -1)
+            for _ in range(25):
+                puente.paso(0.05)
+            self.assertLess(v.vel, -0.5)
+            puente.gesto("TOCAR")
+            for _ in range(30):
+                puente.paso(0.05)
+
+            # Cambiar a modo pedal manteniendo pulsado
+            puente.configurar_tactil(modo_conduccion_tactil="pedal")
+            puente.gesto("MANTENER")
+            for _ in range(15):
+                puente.paso(0.05)
+            self.assertGreater(v.vel, 1.5)
+            puente.gesto("SOLTAR")
+            self.assertNotIn(pygame.K_UP, puente.app.teclas)
+
+            # Conducción libre: giro por pasos limpios (30°) y arrastre continuo
+            p.app.cfg["conduccion"] = "libre"
+            v.rumbo = 90.0
+            puente.gesto("DERECHA")
+            self.assertAlmostEqual(v.rumbo, 120.0, places=1)
+            puente.gesto("ARRASTRE", 40.0)
+            self.assertAlmostEqual(v.rumbo, 138.0, places=1)
+        finally:
+            puente.cerrar()
+
+    def test_pie_seguro_sin_ataque_accidental_texto_y_mapa(self):
+        tmp, data_dir, host, puente, st = self._arrancar_en_partida()
+        try:
+            p = puente.app.partida
+            # Un toque quieto a pie calla la voz y nunca dispara ni golpea
+            callado_antes = host.callado
+            ataco = []
+            orig_atacar = p.atacar
+            p.atacar = lambda *a, **kw: (ataco.append(True), orig_atacar(*a, **kw))
+            puente.gesto("TOCAR")
+            self.assertEqual(ataco, [])
+            self.assertGreater(host.callado, callado_antes)
+
+            # Tres dedos a la derecha sí ejecuta el ataque intencionado
+            puente.gesto("DERECHA3")
+            self.assertEqual(len(ataco), 1)
+
+            # Modo brújula con caminar automático: deslizar derecha camina al este y tocar detiene
+            p.app.cfg["movimiento"] = "brujula"
+            puente.configurar_tactil(marcha_auto=True)
+            x0 = p.j.x
+            puente.gesto("DERECHA")
+            for _ in range(15):
+                puente.paso(0.05)
+            self.assertGreater(p.j.x, x0 + 0.3)
+            puente.gesto("TOCAR")
+            self.assertFalse(puente._caminando_tactil)
+
+            # EntradaTexto: deslizar abajo abre propuestas habladas integradas (sin teclado Android)
+            from juego.menus import EntradaTexto
+            recibido = []
+            puente.app.abrir(EntradaTexto(puente.app, "Nombre", recibido.append, maximo=30, propuestas=["Alfa", "Beta"]))
+            self.assertEqual(len(host.textos_pedidos), 0)
+            st_prop = json.loads(puente.gesto("ABAJO"))
+            self.assertEqual(st_prop["contexto"], "menu")
+            self.assertIn("Propuestas", st_prop["titulo"])
+            puente.gesto("DERECHA")  # Beta
+            puente.gesto("DOBLE")
+            self.assertEqual(recibido, ["Beta"])
+            self.assertEqual(len(host.textos_pedidos), 0)
+
+            # Doble toque explícito en EntradaTexto sí pide el teclado nativo de Android
+            puente.app.abrir(EntradaTexto(puente.app, "Libre", recibido.append, maximo=30))
+            puente.gesto("DOBLE")
+            self.assertEqual(len(host.textos_pedidos), 1)
+            puente.cancelar_entrada_texto()
+
+            # Explorador de mapa (F9): gestos direccionales, distancia y marcar en GPS
+            puente.tecla(pygame.K_F9, 0, "", True)
+            puente.tecla(pygame.K_F9, 0, "", False)
+            st_mapa = json.loads(puente.estado_json())
+            self.assertEqual(st_mapa["contexto"], "mapa")
+            puente.gesto("ARRIBA")
+            puente.gesto("ARRIBA2")  # distancia
+            st_gps = json.loads(puente.gesto("DOBLE"))  # marcar GPS y salir
+            self.assertEqual(st_gps["contexto"], "pie")
+            self.assertIsNotNone(p.gps)
+        finally:
+            puente.cerrar()
 
 
 if __name__ == "__main__":

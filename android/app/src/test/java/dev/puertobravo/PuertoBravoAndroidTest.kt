@@ -38,13 +38,27 @@ class PuertoBravoAndroidTest {
         g.empezar(1000, 10f, 10f); g.sumar(2); g.mover(10f, 80f); g.terminar(1150)
         // Dos dedos arriba (F1 / GPS)
         g.empezar(2000, 10f, 10f); g.sumar(2); g.mover(10f, -80f); g.terminar(2150)
-        // Tres dedos (panel acciones)
+        // Tres dedos toque (menú acciones)
         g.empezar(3000, 10f, 10f); g.sumar(3); g.terminar(3120)
         // Dos dedos toque (repetir)
         g.empezar(4000, 10f, 10f); g.sumar(2); g.terminar(4100)
 
         assertEquals(
-            listOf(Orden.TOCAR, Orden.DOBLE, Orden.ABAJO2, Orden.ARRIBA2, Orden.MENU, Orden.TOQUE2),
+            listOf(Orden.TOCAR, Orden.DOBLE, Orden.ABAJO2, Orden.ARRIBA2, Orden.TOQUE3, Orden.TOQUE2),
+            recibidas
+        )
+    }
+
+    @Test
+    fun gestosDeslizamientoConTresDedos() {
+        val recibidas = mutableListOf<Orden>()
+        val g = Toques { o, _ -> recibidas.add(o) }
+        g.empezar(100, 10f, 10f); g.sumar(3); g.mover(10f, -80f); g.terminar(250)
+        g.empezar(500, 10f, 10f); g.sumar(3); g.mover(10f, 80f); g.terminar(650)
+        g.empezar(900, 10f, 10f); g.sumar(3); g.mover(-80f, 10f); g.terminar(1050)
+        g.empezar(1300, 10f, 10f); g.sumar(3); g.mover(80f, 10f); g.terminar(1450)
+        assertEquals(
+            listOf(Orden.ARRIBA3, Orden.ABAJO3, Orden.IZQUIERDA3, Orden.DERECHA3),
             recibidas
         )
     }
