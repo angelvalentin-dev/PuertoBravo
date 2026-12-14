@@ -1,0 +1,202 @@
+package dev.puertobravo
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Typeface
+import android.os.Bundle
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.roundToInt
+
+/**
+ * Superficie accesible y de alta visibilidad para Puerto Bravo en Android.
+ * Respeta en vivo los temas de colores y tamaños de letra de "Opciones -> Pantalla para baja visión",
+ * muestra brújula/GPS al explorar, subtítulos y soporte de acciones de lector de pantalla.
+ */
+class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ctx) {
+    var titulo = "Puerto Bravo"
+    var principal = "Cargando..."
+    var posicion = ""
+    var detalle = "Iniciando motor completo de Puerto Bravo."
+    var gesto = "Espera un momento."
+    var contexto = "cargando"
+    var brujula: JSONObject? = null
+
+    private var colorFondo = Color.rgb(7, 25, 39)
+    private var colorTexto = Color.rgb(220, 236, 245)
+    private var colorTitulo = Color.rgb(255, 212, 71)
+    private var colorEstado = Color.rgb(105, 241, 213)
+    private var colorBanda = Color.rgb(16, 42, 61)
+    private var escalaLetra = 1.0f
+
+    private val tinta = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init {
+        setBackgroundColor(colorFondo)
+        isFocusable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        keepScreenOn = true
+    }
+
+    fun actualizarDesdeEstado(estado: JSONObject) {
+        contexto = estado.optString("contexto", contexto)
+        titulo = estado.optString("titulo", titulo)
+        principal = estado.optString("principal", principal)
+        posicion = estado.optString("posicion", "")
+        detalle = estado.optString("detalle", "")
+        gesto = estado.optString("gesto", "")
+        brujula = estado.optJSONObject("brujula")
+
+        estado.optJSONObject("baja_vision")?.let { bv ->
+            colorFondo = rgb(bv.optJSONArray("fondo"), Color.rgb(7, 25, 39))
+            colorTexto = rgb(bv.optJSONArray("texto"), Color.WHITE)
+            colorTitulo = rgb(bv.optJSONArray("titulo"), Color.rgb(255, 220, 0))
+            colorEstado = rgb(bv.optJSONArray("estado"), Color.rgb(170, 220, 255))
+            colorBanda = rgb(bv.optJSONArray("banda"), Color.rgb(25, 25, 25))
+            escalaLetra = bv.optDouble("escala", 1.0).toFloat().coerceIn(0.85f, 2.4f)
+            setBackgroundColor(colorFondo)
+        }
+        invalidate()
+    }
+
+    private fun rgb(arr: JSONArray?, defecto: Int): Int {
+        if (arr == null || arr.length() < 3) return defecto
+        return Color.rgb(
+            arr.optInt(0, 0).coerceIn(0, 255),
+            arr.optInt(1, 0).coerceIn(0, 255),
+            arr.optInt(2, 0).coerceIn(0, 255)
+        )
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.widget.Button"
+        info.contentDescription = listOf(titulo, principal, posicion, detalle, gesto)
+            .filter { it.isNotBlank() }
+            .joinToString(". ")
+        info.isClickable = true
+        info.isScrollable = true
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        when (action) {
+            AccessibilityNodeInfo.ACTION_CLICK -> ordenar(Orden.DOBLE, 0f)
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> ordenar(Orden.DERECHA, 60f)
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> ordenar(Orden.IZQUIERDA, -60f)
+            else -> return super.performAccessibilityAction(action, arguments)
+        }
+        return true
+    }
+
+    private fun linea(
+        c: Canvas, s: String, tam: Float, y: Float, color: Int,
+        ancho: Float, x: Float, negrita: Boolean = false, filas: Int = 2
+    ): Float {
+        if (s.isBlank()) return y
+        val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            typeface = if (negrita) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            textSize = tam
+        }
+        val texto = StaticLayout.Builder.obtain(s, 0, s.length, p, ancho.toInt().coerceAtLeast(1))
+            .setIncludePad(false)
+            .setMaxLines(filas)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build()
+        c.save()
+        c.translate(x, y)
+        texto.draw(c)
+        c.restore()
+        return y + texto.height
+    }
+
+    override fun onDraw(c: Canvas) {
+        super.onDraw(c)
+        val d = resources.displayMetrics.density
+        c.scale(d, d)
+        val w = width / d
+        val h = height / d
+        val apaisado = w > h
+        val baseEscala = minOf(1f, h / (if (apaisado) 340f else 560f), w / 320f)
+        val esc = baseEscala * (0.85f + 0.15f * escalaLetra)
+        val margen = 18f * baseEscala
+        val mostrarBrujula = brujula != null
+        val ancho = (if (apaisado && mostrarBrujula) w * 0.64f else w) - margen * 2
+
+        // Cabecera
+        tinta.style = Paint.Style.FILL
+        tinta.color = colorBanda
+        c.drawRect(0f, 0f, w, 44f * baseEscala, tinta)
+        linea(c, "PUERTO BRAVO  /  ${titulo.uppercase()}", 13f * esc, 13f * baseEscala, colorTitulo, w - margen * 2, margen, true, 1)
+
+        // Brújula de juego cuando está explorando/conduciendo
+        if (mostrarBrujula) {
+            val br = brujula!!
+            val radio = minOf(if (apaisado) w * 0.13f else h * 0.11f, (if (apaisado) h else w) * 0.25f)
+            val cx = if (apaisado) w * 0.82f else w / 2f
+            val cy = if (apaisado) h * 0.48f else 54f * baseEscala + radio
+            c.save()
+            c.translate(cx, cy)
+            tinta.style = Paint.Style.STROKE
+            tinta.strokeWidth = 1.6f
+            tinta.color = colorEstado
+            c.drawCircle(0f, 0f, radio, tinta)
+            c.drawCircle(0f, 0f, radio * 0.55f, tinta)
+            if (br.has("destino_angulo")) {
+                val ang = br.optDouble("destino_angulo", 0.0).toFloat()
+                val dist = br.optDouble("destino_dist", 0.0).toFloat()
+                c.save()
+                c.rotate(ang)
+                tinta.style = Paint.Style.FILL
+                tinta.color = colorTitulo
+                c.drawCircle(0f, -radio * (dist / 120f).coerceIn(0.32f, 0.85f), 6.5f, tinta)
+                c.restore()
+            }
+            val r = radio * 0.28f
+            val flecha = Path().apply {
+                moveTo(0f, -r)
+                lineTo(r * 0.62f, r * 0.85f)
+                lineTo(0f, r * 0.45f)
+                lineTo(-r * 0.62f, r * 0.85f)
+                close()
+            }
+            tinta.style = Paint.Style.FILL
+            tinta.color = colorEstado
+            c.drawPath(flecha, tinta)
+            c.restore()
+        }
+
+        val yInicio = when {
+            mostrarBrujula && !apaisado -> 54f * baseEscala + minOf(h * 0.22f, w * 0.50f) + 14f * baseEscala
+            else -> 58f * baseEscala
+        }
+        val pieY = h - 54f * baseEscala
+
+        val tamPrincipal = (if (principal.length > 34) 20f else 25f) * esc
+        val y1 = linea(c, principal, tamPrincipal, yInicio, colorTexto, ancho, margen, true, 3)
+        val posTxt = if (brujula != null && posicion.isNotBlank()) {
+            val br = brujula!!
+            "${br.optString("cardinal").uppercase()} ${br.optDouble("rumbo", 0.0).roundToInt()}°  ·  $posicion"
+        } else posicion
+        val y2 = linea(c, posTxt, 14.5f * esc, y1 + 8f * baseEscala, colorTitulo, ancho, margen, true, 2)
+        val lineasDetalle = ((pieY - y2 - 12f) / (21f * esc)).toInt().coerceIn(2, 10)
+        linea(c, detalle, 16f * esc, y2 + 10f * baseEscala, colorTexto, ancho, margen, false, lineasDetalle)
+
+        // Banda inferior con pista de gestos
+        tinta.style = Paint.Style.FILL
+        tinta.color = colorBanda
+        c.drawRect(0f, pieY, w, h, tinta)
+        linea(c, gesto, 13f * baseEscala, pieY + 8f * baseEscala, colorEstado, w - margen * 2, margen, true, 2)
+    }
+}

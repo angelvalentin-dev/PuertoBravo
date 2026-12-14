@@ -21,7 +21,7 @@ def base():
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-DATA = os.path.join(base(), "data")
+DATA = os.path.abspath(os.environ["PUERTOBRAVO_DATA"]) if os.environ.get("PUERTOBRAVO_DATA") else os.path.join(base(), "data")
 
 
 def data(*partes):

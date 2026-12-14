@@ -1,0 +1,58 @@
+Puerto Bravo: Ley del Asfalto — Guía de Android
+
+Esta aplicación contiene el juego completo de Puerto Bravo: todos los barrios, misiones, historia, oficios, negocios, vehículos, vuelos, pesca, combate, policía, móvil, radio, mods, idiomas, opciones, baja visión y multijugador, igual que la versión de Windows.
+
+1. Primer arranque y accesibilidad
+
+- Ponte auriculares estéreo para aprovechar el sonido 3D real.
+- Puedes jugar con TalkBack o Jieshuo activado (usando los gestos del lector y los botones inferiores Acciones, Ayuda F1, Repetir y Atrás) o pausar el lector para usar los gestos táctiles directos del juego.
+- Si conectas un teclado Bluetooth/USB, funcionan exactamente las mismas teclas que en Windows.
+- Si conectas un mando Bluetooth/USB (Xbox, PlayStation o compatible), el juego lo detecta automáticamente y puedes configurarlo en Opciones -> Mando.
+
+2. Gestos táctiles en menús
+
+- Deslizar a derecha o abajo: opción siguiente.
+- Deslizar a izquierda o arriba: opción anterior.
+- Doble toque: elegir opción o cambiar ajuste.
+- Dos dedos a derecha o izquierda: subir o bajar el valor de un ajuste (o repasar mensajes del historial).
+- Dos dedos arriba: ayuda F1 de la opción actual.
+- Dos dedos abajo (o botón Atrás): volver.
+- Toque con dos dedos: repetir la opción actual.
+- Toque con tres dedos (o botón Acciones): abrir el panel completo de acciones y teclado virtual.
+
+3. Gestos táctiles en escenas y diálogos
+
+- Doble toque o deslizar a la derecha: frase siguiente.
+- Deslizar a la izquierda: frase anterior.
+- Deslizar arriba o toque con dos dedos: repetir la frase.
+- Un toque: pausar o reanudar los diálogos continuos.
+- Dos dedos abajo: saltar escena.
+
+4. Gestos táctiles jugando a pie
+
+- Mantener un dedo pulsado: caminar hacia delante (arrastra a los lados mientras mantienes para girar). También puedes activar "Modo caminar automático" en Acciones -> Herramientas de Android.
+- Soltar: detenerte.
+- Deslizar izquierda o derecha: girar o moverte lateralmente.
+- Deslizar abajo: dónde estoy (calle, barrio, rumbo y destino).
+- Un toque: detener la marcha o atacar/disparar.
+- Doble toque: interactuar, entrar en un lugar, hablar o recoger.
+- Dos dedos derecha / izquierda: radar siguiente / anterior.
+- Dos dedos arriba: repetir indicación del GPS.
+- Dos dedos abajo: menú de pausa.
+- Toque con dos dedos: repetir el último mensaje.
+- Toque con tres dedos (o botón Acciones): acceso directo a TODAS las teclas de Windows organizadas por categorías (Móvil, Portátil, Escáner W/A/S/D, GPS, Piloto, Armas, Combate, Radio, Guardado rápido F5, Explorador de mapa F9, Teclado virtual completo).
+
+5. Gestos táctiles al volante
+
+- Mantener pulsado o deslizar arriba: acelerar.
+- Deslizar abajo: frenar o marcha atrás.
+- Un toque: freno de mano.
+- Deslizar izquierda o derecha: girar o indicar intermitente en conducción asistida.
+- Doble toque: subir o bajar del vehículo.
+- Dos dedos arriba: velocidad actual (o altura volando).
+- Toque con tres dedos (o botón Acciones): Piloto GPS, radio, claxon, sirena, ventanillas, nitro, velocidad fija, estado del vehículo, motor y más.
+
+6. Partidas, mods, música propia y manuales
+
+- En Acciones -> Herramientas de Android puedes abrir el manual completo sin conexión, importar partidas (.json/.pbs), mods (.json/.pbm), canciones para "Mi música" (.mp3/.ogg/.wav/.flac) o packs de sonidos (.zip), y exportar tus partidas guardadas.
+- En Opciones -> Actualizaciones -> Componentes puedes descargar voces grabadas, packs de sonidos extra, idiomas y mods directamente desde el juego.
