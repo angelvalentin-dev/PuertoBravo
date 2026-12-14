@@ -46,25 +46,49 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
         keepScreenOn = true
     }
 
-    fun actualizarDesdeEstado(estado: JSONObject) {
-        contexto = estado.optString("contexto", contexto)
-        titulo = estado.optString("titulo", titulo)
-        principal = estado.optString("principal", principal)
-        posicion = estado.optString("posicion", "")
-        detalle = estado.optString("detalle", "")
-        gesto = estado.optString("gesto", "")
-        brujula = estado.optJSONObject("brujula")
+    fun actualizarDesdeEstado(estado: JSONObject): Boolean {
+        val nContexto = estado.optString("contexto", contexto)
+        val nTitulo = estado.optString("titulo", titulo)
+        val nPrincipal = estado.optString("principal", principal)
+        val nPosicion = estado.optString("posicion", "")
+        val nDetalle = estado.optString("detalle", "")
+        val nGesto = estado.optString("gesto", "")
+        val nBrujula = estado.optJSONObject("brujula")
+
+        val textoCambio = nTitulo != titulo || nPrincipal != principal || nPosicion != posicion || nDetalle != detalle
+        var visualCambio = textoCambio || nContexto != contexto || nGesto != gesto ||
+            (nBrujula?.toString() != brujula?.toString())
+
+        contexto = nContexto
+        titulo = nTitulo
+        principal = nPrincipal
+        posicion = nPosicion
+        detalle = nDetalle
+        gesto = nGesto
+        brujula = nBrujula
 
         estado.optJSONObject("baja_vision")?.let { bv ->
-            colorFondo = rgb(bv.optJSONArray("fondo"), Color.rgb(7, 25, 39))
-            colorTexto = rgb(bv.optJSONArray("texto"), Color.WHITE)
-            colorTitulo = rgb(bv.optJSONArray("titulo"), Color.rgb(255, 220, 0))
-            colorEstado = rgb(bv.optJSONArray("estado"), Color.rgb(170, 220, 255))
-            colorBanda = rgb(bv.optJSONArray("banda"), Color.rgb(25, 25, 25))
-            escalaLetra = bv.optDouble("escala", 1.0).toFloat().coerceIn(0.85f, 2.4f)
-            setBackgroundColor(colorFondo)
+            val nf = rgb(bv.optJSONArray("fondo"), Color.rgb(7, 25, 39))
+            val nt = rgb(bv.optJSONArray("texto"), Color.WHITE)
+            val nti = rgb(bv.optJSONArray("titulo"), Color.rgb(255, 220, 0))
+            val ne = rgb(bv.optJSONArray("estado"), Color.rgb(170, 220, 255))
+            val nb = rgb(bv.optJSONArray("banda"), Color.rgb(25, 25, 25))
+            val nesc = bv.optDouble("escala", 1.0).toFloat().coerceIn(0.85f, 2.4f)
+            if (nf != colorFondo || nt != colorTexto || nti != colorTitulo ||
+                ne != colorEstado || nb != colorBanda || nesc != escalaLetra
+            ) {
+                colorFondo = nf
+                colorTexto = nt
+                colorTitulo = nti
+                colorEstado = ne
+                colorBanda = nb
+                escalaLetra = nesc
+                setBackgroundColor(colorFondo)
+                visualCambio = true
+            }
         }
-        invalidate()
+        if (visualCambio) invalidate()
+        return textoCambio
     }
 
     private fun rgb(arr: JSONArray?, defecto: Int): Int {

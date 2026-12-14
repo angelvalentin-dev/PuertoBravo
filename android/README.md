@@ -38,4 +38,4 @@ cd android
 ./compilar.sh -PcontenidoCompleto=true   # Incluye también radio, música, packs extra y voces en el APK
 ```
 
-La APK base incluye el motor completo, todos los datos, los 11 mods de serie, los 7 idiomas, todos los manuales y los 851 sonidos por defecto (carga en ~2 segundos con decodificación progresiva en segundo plano). Los packs extra de sonidos, voces grabadas, radio y música pueden descargarse directamente desde *Opciones → Actualizaciones → Componentes* o empaquetarse sin conexión con `-PcontenidoCompleto=true`.
+La APK base incluye el motor completo, todos los datos, los 11 mods de serie, los 7 idiomas, todos los manuales, los 851 sonidos por defecto y el pack de sonidos **Realista** (carga en ~2 segundos y cambia de pack al instante gracias a la decodificación progresiva en segundo plano). Otros packs de sonidos, voces grabadas, radio y música pueden descargarse directamente desde *Opciones → Actualizaciones → Componentes*, importarse como `.zip` desde *Herramientas de Android* o empaquetarse sin conexión con `-PcontenidoCompleto=true`.

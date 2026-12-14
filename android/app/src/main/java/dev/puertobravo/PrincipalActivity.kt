@@ -292,8 +292,9 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
                 estado.optInt("orientacion_pantalla", 0)
             )
         }
-        pantalla.actualizarDesdeEstado(estado)
-        pantalla.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        if (pantalla.actualizarDesdeEstado(estado)) {
+            pantalla.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        }
     }
 
     private fun alRecibirError(mensaje: String) {
@@ -306,18 +307,42 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     // ------------------------------------------------------------------ gestos táctiles
-    private fun procesarToque(e: MotionEvent): Boolean {
+    private fun centroide(e: MotionEvent, excluirIndice: Int = -1): Pair<Float, Float>? {
         val d = resources.displayMetrics.density
-        val i = e.findPointerIndex(puntero)
+        var sx = 0f
+        var sy = 0f
+        var cuenta = 0
+        for (idx in 0 until e.pointerCount) {
+            if (idx == excluirIndice) continue
+            sx += e.getX(idx)
+            sy += e.getY(idx)
+            cuenta++
+        }
+        if (cuenta == 0) return null
+        return (sx / cuenta / d) to (sy / cuenta / d)
+    }
+
+    private fun procesarToque(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 puntero = e.getPointerId(0)
+                val d = resources.displayMetrics.density
                 toques.empezar(e.eventTime, e.x / d, e.y / d)
             }
-            MotionEvent.ACTION_POINTER_DOWN -> toques.sumar(e.pointerCount)
-            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
-                if (i >= 0) toques.mover(e.getX(i) / d, e.getY(i) / d)
-                if (e.actionMasked == MotionEvent.ACTION_UP) toques.terminar(e.eventTime)
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                toques.sumar(e.pointerCount)
+                centroide(e)?.let { (cx, cy) -> toques.reanclar(cx, cy) }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                centroide(e)?.let { (cx, cy) -> toques.mover(cx, cy) }
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                centroide(e)?.let { (cx, cy) -> toques.mover(cx, cy) }
+                centroide(e, e.actionIndex)?.let { (cx, cy) -> toques.reanclar(cx, cy) }
+            }
+            MotionEvent.ACTION_UP -> {
+                centroide(e)?.let { (cx, cy) -> toques.mover(cx, cy) }
+                toques.terminar(e.eventTime)
             }
             MotionEvent.ACTION_CANCEL -> toques.cancelar()
         }
@@ -633,20 +658,21 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         } catch (_: Exception) {}
     }
 
-    // ------------------------------------------------------------------ bucle de 30 fps
+    // ------------------------------------------------------------------ bucle principal
     private val reloj = object : Runnable {
         override fun run() {
             if (!vivo) return
             val ahora = SystemClock.uptimeMillis()
             val dt = (ahora - tiempo).coerceIn(0L, 100L) / 1000.0
             tiempo = ahora
+            val ctx = ultimoEstado.optString("contexto", "")
             if (hasWindowFocus() && motor.estaListo()) {
-                val ctx = ultimoEstado.optString("contexto", "")
                 val permitirMantener = ctx == "pie" || ctx == "coche" || ctx == "pantalla"
                 toques.reloj(ahora, permitirMantener)
                 motor.paso(dt)
             }
-            bucle.postDelayed(this, 32L)
+            val espera = if (ctx == "menu" || ctx == "texto") 55L else 40L
+            bucle.postDelayed(this, espera)
         }
     }
 }

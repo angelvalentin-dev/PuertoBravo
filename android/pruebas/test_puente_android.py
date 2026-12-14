@@ -554,6 +554,71 @@ class TestShimsYMotorReal(unittest.TestCase):
         finally:
             puente.cerrar()
 
+    def test_opciones_ajustables_pack_sonidos_y_audio_fluido(self):
+        tmp, data_dir, host, puente, st = self._arrancar_en_partida()
+        pack_dir = os.path.join(data_dir, "sonidos", "realista_prueba")
+        try:
+            # 1) Audio configurado holgado, bloque >= 2048 y límite reducido para evitar trabones
+            from juego import audio as mod_audio
+            self.assertTrue(puente.app.mez.holgado)
+            self.assertEqual(puente.app.mez.limites, mod_audio.LIMITES["reducido"])
+            self.assertGreaterEqual(puente.app.mez.stream.blocksize, 2048)
+
+            # 2) Desde Pausa (menú), Acciones solo muestra categorías válidas para menú
+            puente.gesto("ABAJO2")  # Pausa
+            st_acc_menu = json.loads(puente.gesto("TOQUE3"))
+            self.assertEqual(st_acc_menu["titulo"], "Acciones de Puerto Bravo")
+            self.assertTrue(any("Acciones del menú" in m for m in st_acc_menu["menus"]))
+            self.assertFalse(any("Orientarse y escáner" in m for m in st_acc_menu["menus"]))
+            puente.gesto("ABAJO2")  # volver a Pausa
+
+            # 3) Entrar en Opciones -> Sonido y música: textos adaptados a Android (sin flechas)
+            st_pausa = json.loads(puente.estado_json())
+            idx_op = next(i for i, m in enumerate(st_pausa["menus"]) if m.startswith("Opciones"))
+            st_op = json.loads(puente.elegir_opcion_menu(idx_op))
+            idx_son = next(i for i, m in enumerate(st_op["menus"]) if "Sonido" in m)
+            n_antes = len(host.hablados)
+            st_son = json.loads(puente.elegir_opcion_menu(idx_son))
+            intro_son = " ".join(txt for txt, _ in host.hablados[n_antes:]).lower()
+            self.assertNotIn("flechas izquierda y derecha", intro_son)
+            self.assertIn("doble toque", intro_son)
+
+            # 4) Cambiar Volumen general con doble toque y con 2 dedos izquierda/derecha
+            vol0 = puente.app.cfg["vol_maestro"]
+            puente.gesto("DOBLE")
+            self.assertNotEqual(puente.app.cfg["vol_maestro"], vol0)
+            puente.gesto("IZQUIERDA2")
+            self.assertAlmostEqual(puente.app.cfg["vol_maestro"], vol0, places=2)
+
+            # 5) Pack de sonidos sin packs instalados: el aviso NO se corta con leer() y menciona Android
+            idx_pack = next(i for i, m in enumerate(st_son["menus"]) if m.startswith("Pack de sonidos"))
+            puente.app.pila[-1].i = idx_pack
+            n_antes_p = len(host.hablados)
+            puente.gesto("DOBLE")
+            avisos_pack = " ".join(txt for txt, _ in host.hablados[n_antes_p:]).lower()
+            self.assertIn("componentes", avisos_pack)
+
+            # 6) Con un pack instalado en data/sonidos/, cambiar con doble toque y 2 dedos funciona
+            #    y la recarga usa carga diferida (_BancoDiferido) sin bloquear la interfaz
+            os.makedirs(pack_dir, exist_ok=True)
+            shutil.copy2(
+                os.path.join(data_dir, "sonidos", "por_defecto", "claxon.flac"),
+                os.path.join(pack_dir, "claxon.flac"),
+            )
+            puente.gesto("DOBLE")
+            self.assertEqual(puente.app.cfg["pack_sonidos"], "realista_prueba")
+            info_pack = puente.app.recargar_sonidos()
+            self.assertEqual(info_pack["pack"], "realista_prueba")
+            self.assertEqual(info_pack["del_pack"], 1)
+            self.assertIsInstance(puente.app.mez.sonidos, puente_android._BancoDiferido)
+            self.assertIn("claxon", puente.app.mez.sonidos)
+            self.assertGreater(len(puente.app.mez.sonidos["claxon"]), 8)
+            puente.gesto("IZQUIERDA2")
+            self.assertEqual(puente.app.cfg["pack_sonidos"], "")
+        finally:
+            puente.cerrar()
+            shutil.rmtree(pack_dir, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

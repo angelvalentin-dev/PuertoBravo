@@ -39,18 +39,19 @@ def _initialize():
 
 
 class OutputStream:
-    def __init__(self, samplerate=44100, channels=2, dtype="float32", blocksize=1024,
+    def __init__(self, samplerate=44100, channels=2, dtype="float32", blocksize=2048,
                  callback=None, latency="low", device=None, extra_settings=None):
         self.samplerate = int(samplerate or 44100)
         self.channels = int(channels or 2)
         self.dtype = dtype
-        self.blocksize = int(blocksize or 1024)
+        self.blocksize = max(2048, int(blocksize or 2048))
         self._callback = callback
         self.latency = latency
         self.device = 0 if device is None else device
         self.active = False
         self._lock = threading.Lock()
         self._buf = np.zeros((self.blocksize, self.channels), dtype=np.float32)
+        self._pcm = np.zeros((self.blocksize, self.channels), dtype="<i2")
 
     def start(self):
         self.active = True
@@ -71,6 +72,7 @@ class OutputStream:
                 return b"\x00" * (n * self.channels * 2)
             if self._buf.shape != (n, self.channels):
                 self._buf = np.zeros((n, self.channels), dtype=np.float32)
+                self._pcm = np.zeros((n, self.channels), dtype="<i2")
             else:
                 self._buf.fill(0.0)
             try:
@@ -78,5 +80,6 @@ class OutputStream:
             except Exception:
                 self._buf.fill(0.0)
             np.clip(self._buf, -1.0, 1.0, out=self._buf)
-            pcm = (self._buf * 32767.0).astype("<i2", copy=False)
-            return pcm.tobytes()
+            np.multiply(self._buf, 32767.0, out=self._buf)
+            np.copyto(self._pcm, self._buf, casting="unsafe")
+            return self._pcm.tobytes()

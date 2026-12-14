@@ -77,6 +77,7 @@ AJUSTES_DEFECTO = {
     "paso_giro_libre": 30,
     "sensibilidad": 0,
     "orientacion": 0,
+    "audio_android_inicializado": False,
     "gestos": dict(GESTOS_DEFECTO),
 }
 
@@ -102,6 +103,7 @@ def cargar_ajustes(carpeta_data):
             base["paso_giro_libre"] = paso
         base["sensibilidad"] = max(0, min(2, int(d.get("sensibilidad", 0))))
         base["orientacion"] = max(0, min(2, int(d.get("orientacion", 0))))
+        base["audio_android_inicializado"] = bool(d.get("audio_android_inicializado", False))
         gestos_raw = d.get("gestos")
         if isinstance(gestos_raw, dict):
             for clave in GESTOS_DEFECTO:
@@ -363,7 +365,7 @@ def abrir_menu_acciones(puente):
         return
 
     ctx = puente._contexto(ignorar_overlay=True)
-    cats = puente._categorias_acciones(ctx)
+    cats = puente._categorias_acciones(ctx, solo_contexto=True)
 
     def _abrir_categoria(cat):
         ops = []

@@ -121,10 +121,16 @@ def verificar(ruta_apk: Path):
             assert "sonidos/por_defecto/_niveles.json" in dfiles, "Falta _niveles.json de sonidos"
             sonidos = [f for f in dfiles if f.startswith("sonidos/por_defecto/") and f.endswith(".flac")]
             assert len(sonidos) >= 800, f"Faltan sonidos por defecto: solo {len(sonidos)}"
+            assert "sonidos/realista/pack.json" in dfiles, "Falta pack.json del pack Realista"
+            sonidos_realista = [f for f in dfiles if f.startswith("sonidos/realista/") and f.endswith(".flac")]
+            assert len(sonidos_realista) >= 800, f"Faltan sonidos del pack Realista: solo {len(sonidos_realista)}"
 
     tam_mb = ruta_apk.stat().st_size / (1024 * 1024)
     print(f"APK VERIFICADA CORRECTAMENTE: {ruta_apk.name} ({tam_mb:.1f} MB)")
-    print(f"  Python {py_ver} | ABIs: {', '.join(abis)} | Módulos juego/: {len(modulos_juego)} | Sonidos por defecto: {len(sonidos)}")
+    print(
+        f"  Python {py_ver} | ABIs: {', '.join(abis)} | Módulos juego/: {len(modulos_juego)} | "
+        f"Sonidos por defecto: {len(sonidos)} | Pack Realista: {len(sonidos_realista)}"
+    )
 
 
 if __name__ == "__main__":

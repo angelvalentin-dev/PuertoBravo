@@ -14,7 +14,11 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 EXT_YA_COMPRIMIDAS = frozenset((".flac", ".ogg", ".mp3", ".zip", ".png", ".jpg", ".webp"))
-SECCIONES_BASE = ("datos", "mods", "idiomas", "docs", os.path.join("sonidos", "por_defecto"))
+SECCIONES_BASE = (
+    "datos", "mods", "idiomas", "docs",
+    os.path.join("sonidos", "por_defecto"),
+    os.path.join("sonidos", "realista"),
+)
 SECCIONES_COMPLETO = ("datos", "mods", "idiomas", "docs", "sonidos", "musica", "radio", "voces")
 
 

@@ -119,7 +119,8 @@ class PuertoBravoAndroidTest {
                 put("escala", 1.6)
             })
         }
-        vista.actualizarDesdeEstado(estado)
+        assertTrue(vista.actualizarDesdeEstado(estado))
+        assertFalse(vista.actualizarDesdeEstado(estado))
         assertEquals("Calle Mayor", vista.principal)
         assertEquals("pie", vista.contexto)
 
@@ -127,5 +128,19 @@ class PuertoBravoAndroidTest {
         assertTrue(vista.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null))
         assertTrue(vista.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null))
         assertEquals(listOf(Orden.DOBLE, Orden.DERECHA, Orden.IZQUIERDA), ordenes)
+    }
+
+    @Test
+    fun gestoDosDedosConReanclajeYReboteNoSePierde() {
+        val recibidas = mutableListOf<Orden>()
+        val g = Toques { o, _ -> recibidas.add(o) }
+        // Dos dedos: se suma segundo dedo, se reancla centroide, desliza derecha 70dp y rebota a 20dp al soltar
+        g.empezar(100, 10f, 10f)
+        g.sumar(2)
+        g.reanclar(40f, 10f)
+        g.mover(110f, 10f)
+        g.mover(60f, 10f)
+        g.terminar(260)
+        assertEquals(listOf(Orden.DERECHA2), recibidas)
     }
 }

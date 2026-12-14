@@ -78,4 +78,5 @@ Giros y maniobras:
 
 - En el Explorador de mapa: desliza en las cuatro direcciones para mover el cursor de cruce en cruce, dos dedos a los lados para recorrer lugares cercanos, dos dedos arriba para saber la distancia desde tu posición, toque con dos dedos para la descripción y doble toque para marcar el destino en el GPS.
 - En Opciones -> Controles táctiles y herramientas de Android (o desde el menú de Acciones) puedes personalizar los gestos, abrir el manual completo sin conexión, importar partidas (.json/.pbs), mods (.json/.pbm), canciones para "Mi música" (.mp3/.ogg/.wav/.flac) o packs de sonidos (.zip), y exportar tus partidas guardadas desde un menú hablado dentro del juego.
-- En Opciones -> Actualizaciones -> Componentes puedes descargar voces grabadas, packs de sonidos extra, idiomas y mods directamente desde el juego.
+- El pack de sonidos Realista ya viene incluido: puedes cambiar entre los sonidos de serie y Realista en Opciones -> Sonido y música -> Pack de sonidos (con doble toque o dos dedos a izquierda y derecha).
+- En Opciones -> Actualizaciones -> Componentes puedes descargar voces grabadas, otros packs de sonidos, idiomas y mods directamente desde el juego.

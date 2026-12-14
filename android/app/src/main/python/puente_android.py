@@ -15,6 +15,7 @@ import math
 import os
 import shutil
 import threading
+import time
 import zipfile
 
 import android_host
@@ -25,7 +26,7 @@ import pygame
 _PRIORITARIOS = frozenset((
     "menu_mover", "menu_ok", "menu_atras", "menu_borde", "menu_ajuste", "dialogo",
     "notificacion", "error", "guardado", "baliza", "radar", "cruce", "llegada", "norte",
-    "paso_acera0", "paso_acera1", "paso_tierra0", "paso_tierra1", "puerta_abrir",
+    "paso_acera0", "paso_acera1", "paso_tierra0", "paso_tierra1", "puerta_abrir", "puerta_coche",
     "motor_coche", "claxon", "disparo_pistola", "amb_ciudad", "semaforo_verde", "semaforo_rojo",
 ))
 
@@ -42,9 +43,9 @@ class _BancoDiferido(dict):
         self._pendientes = {}
         self._lock = threading.Lock()
 
-    def registrar_pendiente(self, nombre, ruta, mono, maximo):
+    def registrar_pendiente(self, nombre, ruta, mono, maximo, post=None):
         with self._lock:
-            self._pendientes[nombre] = (ruta, mono, maximo)
+            self._pendientes[nombre] = (ruta, mono, maximo, post)
 
     def _asegurar(self, key):
         if super().__contains__(key):
@@ -53,8 +54,14 @@ class _BancoDiferido(dict):
             info = self._pendientes.pop(key, None)
         if info is None:
             return False
-        d = self._cargar_uno(*info)
+        ruta, mono, maximo, post = info
+        d = self._cargar_uno(ruta, mono, maximo)
         if d is not None and len(d) > 8:
+            if post is not None:
+                try:
+                    d = post(d)
+                except Exception:
+                    pass
             super().__setitem__(key, d)
             return True
         return False
@@ -196,20 +203,40 @@ class PuentePuertoBravo:
             os.makedirs(os.path.join(self._carpeta_data, sub), exist_ok=True)
 
     def _parchear_carga_sonidos(self):
-        """Acelera el arranque en Android cargando los sonidos clave al momento y el resto en segundo plano."""
-        from juego import sintesis
+        """Acelera el arranque y el cambio de packs en Android cargando los sonidos clave al momento y el resto en segundo plano."""
+        import numpy as np
+        from juego import packs, rutas, sintesis
         if getattr(sintesis, "_android_puente_ref", None) is not None:
             sintesis._android_puente_ref[0] = self
             return
         original_cargar = sintesis.cargar
+        original_packs_cargar = packs.cargar
         puente_ref = [self]
         sintesis._android_puente_ref = puente_ref
 
         def _cargar_uno(ruta, mono, maximo):
             try:
-                return sintesis.leer_audio(ruta, mono=mono, maximo=maximo)
+                d = sintesis.leer_audio(ruta, mono=mono, maximo=maximo)
+                if d is not None and len(d) > 8:
+                    return np.ascontiguousarray(d, dtype=np.float32)
             except Exception:
                 return None
+            return None
+
+        def _aplicar_post(d, ref, hacer_igualar, vol_pack, vol_jug):
+            if hacer_igualar and ref is not None:
+                d = packs.igualar(d, ref)
+            try:
+                vp = float(vol_pack)
+                if vp != 1.0:
+                    d = d * vp
+            except (TypeError, ValueError):
+                pass
+            if isinstance(vol_jug, (int, float)):
+                f = max(packs.AJUSTE_MIN, min(packs.AJUSTE_MAX, float(vol_jug)))
+                if f != 1.0:
+                    d = d * f
+            return np.ascontiguousarray(d, dtype=np.float32)
 
         def cargar_android(mezclador, carpeta, saltar=()):
             puente = puente_ref[0]
@@ -255,26 +282,234 @@ class PuentePuertoBravo:
             for nombre, ruta, mono, maximo in diferidos:
                 banco.registrar_pendiente(nombre, ruta, mono, maximo)
 
-            def _fondo():
-                for nombre, ruta, mono, maximo in diferidos:
-                    if puente._detener_carga:
+            def _fondo(mi_banco, mis_diferidos):
+                for nombre, _ruta, _mono, _maximo in mis_diferidos:
+                    if puente._detener_carga or puente._banco_dif is not mi_banco:
                         return
-                    if not dict.__contains__(banco, nombre):
-                        d = _cargar_uno(ruta, mono, maximo)
-                        if d is not None and len(d) > 8:
-                            mezclador.registrar(nombre, d)
+                    mi_banco._asegurar(nombre)
                     puente._sonidos_listos += 1
+                    time.sleep(0.015)
 
             puente._detener_carga = False
-            t = threading.Thread(target=_fondo, name="pb-sonidos", daemon=True)
+            t = threading.Thread(target=_fondo, args=(banco, diferidos), name="pb-sonidos", daemon=True)
             puente._hilo_sonidos = t
             t.start()
             return cargados
 
+        def cargar_pack_android(mez, cfg):
+            puente = puente_ref[0]
+            carpeta = packs.carpeta_defecto()
+            pack = cfg["pack_sonidos"]
+            ruta = os.path.join(packs.carpeta_packs(), pack) if pack else ""
+            con_pack = bool(pack and pack != rutas.POR_DEFECTO and os.path.isdir(ruta))
+            if not con_pack:
+                return original_packs_cargar(mez, cfg)
+            de_serie = sintesis.archivos_de(carpeta)
+            marca = os.path.join(carpeta, "_version.txt")
+            try:
+                al_dia = open(marca, encoding="utf-8").read().strip() == str(sintesis.VERSION_CACHE)
+            except OSError:
+                al_dia = False
+            if not al_dia or len(de_serie) < len(sintesis.NOMBRES_BASICOS):
+                return original_packs_cargar(mez, cfg)
+
+            sintesis.limpiar_formato_anterior(ruta)
+            archivos_pack = packs._archivos(ruta)
+            hacer = bool(cfg["igualar_volumen"])
+            refs = packs.referencias(carpeta) if hacer else {}
+            m = packs._meta(ruta)
+            vol = m.get("volumenes") if isinstance(m.get("volumenes"), dict) else {}
+            vol_sonidos = cfg["vol_sonidos"] or {}
+            igualar_pack = bool(hacer and m.get("igualar", True))
+
+            banco = _BancoDiferido(_cargar_uno)
+            for k in list(mez.sonidos):
+                if k in mez.diferidos:
+                    banco[k] = mez.sonidos[k]
+            mez.sonidos = banco
+            mez._var.clear()
+            puente._banco_dif = banco
+
+            info = {
+                "pack": pack,
+                "del_pack": 0,
+                "igualados": 0,
+                "clase": {"tipo": "normal", "lejos": 0, "interior": 0, "pitidos": 0, "tomas": 0},
+                "de_mods": 0,
+                "bajo_demanda": 0,
+            }
+            extendido = {"lejos": set(), "interior": set(), "pitidos": []}
+            mez.extendido = extendido
+            diferidos_amb = {}
+            inmediatos = []
+            diferidos = []
+
+            juego_nombres = set(de_serie)
+            normales_pack = {}
+            for nombre, archivo in archivos_pack.items():
+                k = packs.extra(nombre, juego_nombres) if nombre not in juego_nombres else None
+                if k:
+                    base = nombre[:-len(k) - 1] if k != "pitido" else None
+                    ref = refs.get(base) if (base and igualar_pack) else None
+                    vp = vol.get(nombre, 1.0)
+                    vj = vol_sonidos.get(nombre)
+                    post = lambda d, _r=ref, _ig=bool(ref), _vp=vp, _vj=vj: _aplicar_post(d, _r, _ig, _vp, _vj)
+                    diferidos.append((nombre, archivo, True, sintesis.MAX_EFECTO, post))
+                    if k == "pitido":
+                        extendido["pitidos"].append(nombre)
+                    else:
+                        extendido[k].add(base)
+                else:
+                    normales_pack[nombre] = archivo
+
+            c = info["clase"]
+            c["lejos"] = len(extendido["lejos"])
+            c["interior"] = len(extendido["interior"])
+            c["pitidos"] = len(extendido["pitidos"])
+            c["tipo"] = "extendido" if c["lejos"] or c["interior"] or c["pitidos"] else "normal"
+            carpeta_tomas_pack = os.path.join(ruta, "tomas")
+            if os.path.isdir(carpeta_tomas_pack):
+                c["tomas"] = sum(
+                    1 for x in os.listdir(carpeta_tomas_pack)
+                    if os.path.isdir(os.path.join(carpeta_tomas_pack, x))
+                )
+            packs._CLASES[pack] = c["tipo"] == "extendido"
+
+            cubiertos = set()
+            for nombre, archivo in normales_pack.items():
+                fondo = sintesis.es_fondo(nombre)
+                if packs._diferible(nombre, archivo) and nombre in de_serie:
+                    diferidos_amb[nombre] = packs._lector(
+                        archivo,
+                        refs.get(nombre) if igualar_pack else None,
+                        vol.get(nombre, 1.0),
+                        vol_sonidos.get(nombre),
+                    )
+                    info["del_pack"] += 1
+                    continue
+                cubiertos.add(nombre)
+                mono = not fondo
+                maximo = sintesis.MAX_FONDO if fondo else sintesis.MAX_EFECTO
+                ref = refs.get(nombre) if igualar_pack else None
+                vp = vol.get(nombre, 1.0)
+                vj = vol_sonidos.get(nombre)
+                post = lambda d, _r=ref, _ig=bool(ref), _vp=vp, _vj=vj: _aplicar_post(d, _r, _ig, _vp, _vj)
+                item = (nombre, archivo, mono, maximo, post)
+                if nombre in _PRIORITARIOS or nombre in sintesis.NOMBRES_BASICOS:
+                    inmediatos.append(item)
+                else:
+                    diferidos.append(item)
+                info["del_pack"] += 1
+                if ref is not None:
+                    info["igualados"] += 1
+
+            for nombre, archivo in de_serie.items():
+                if nombre in cubiertos:
+                    continue
+                fondo = sintesis.es_fondo(nombre)
+                mono = not fondo
+                maximo = sintesis.MAX_FONDO if fondo else sintesis.MAX_EFECTO
+                vj = vol_sonidos.get(nombre)
+                post = (
+                    (lambda d, _vj=vj: _aplicar_post(d, None, False, 1.0, _vj))
+                    if isinstance(vj, (int, float))
+                    else None
+                )
+                item = (nombre, archivo, mono, maximo, post)
+                if nombre in _PRIORITARIOS or nombre in sintesis.NOMBRES_BASICOS or nombre in diferidos_amb:
+                    inmediatos.append(item)
+                else:
+                    diferidos.append(item)
+
+            if os.path.isdir(rutas.SONIDOS_MODS):
+                conocidos = cubiertos | set(de_serie)
+                for nombre, archivo in packs._archivos(rutas.SONIDOS_MODS).items():
+                    if nombre in conocidos:
+                        continue
+                    vj = vol_sonidos.get(nombre)
+                    post = (
+                        (lambda d, _vj=vj: _aplicar_post(d, None, False, 1.0, _vj))
+                        if isinstance(vj, (int, float))
+                        else None
+                    )
+                    diferidos.append((nombre, archivo, True, sintesis.MAX_EFECTO, post))
+                    info["de_mods"] += 1
+
+            puente._sonidos_total = len(inmediatos) + len(diferidos)
+            puente._sonidos_listos = 0
+
+            for nombre, archivo, mono, maximo, post in inmediatos:
+                d = _cargar_uno(archivo, mono, maximo)
+                if d is not None and len(d) > 8:
+                    if post is not None:
+                        d = post(d)
+                    mez.registrar(nombre, d)
+                puente._sonidos_listos += 1
+
+            for nombre, archivo, mono, maximo, post in diferidos:
+                banco.registrar_pendiente(nombre, archivo, mono, maximo, post)
+
+            for key in [key for key in mez._var if key[0] in mez.datos_tomas]:
+                mez._var.pop(key)
+            mez.datos_tomas.clear()
+            mez.tomas.clear()
+            mez.ultima_toma.clear()
+            mez.diferidos.clear()
+            mez._dif_estado.clear()
+            for k, leer in diferidos_amb.items():
+                mez.diferir(k, leer)
+            info["bajo_demanda"] = len(diferidos_amb)
+
+            nombres_para_tomas = sorted(cubiertos | set(de_serie))
+
+            def _fondo_pack(mi_banco, mis_diferidos):
+                for nombre, _archivo, _mono, _maximo, _post in mis_diferidos:
+                    if puente._detener_carga or puente._banco_dif is not mi_banco:
+                        return
+                    mi_banco._asegurar(nombre)
+                    puente._sonidos_listos += 1
+                    time.sleep(0.015)
+                try:
+                    from juego.acustica import protegido
+                except Exception:
+                    return
+                for nombre in nombres_para_tomas:
+                    if puente._detener_carga or puente._banco_dif is not mi_banco:
+                        return
+                    if protegido(nombre):
+                        continue
+                    origen = ruta if nombre in normales_pack else carpeta
+                    directorio = os.path.join(origen, "tomas", nombre)
+                    if not os.path.isdir(directorio):
+                        continue
+                    base_d = mi_banco.get(nombre)
+                    if base_d is None:
+                        continue
+                    opciones = [nombre]
+                    nv_base = packs.nivel(base_d)
+                    for toma, archivo in sorted(packs._archivos(directorio).items()):
+                        if puente._detener_carga or puente._banco_dif is not mi_banco:
+                            return
+                        d = _cargar_uno(archivo, True, sintesis.MAX_EFECTO)
+                        if d is not None and len(d) > 8:
+                            clave = (nombre, toma)
+                            mez.registrar(clave, packs.igualar(d, [nv_base]))
+                            opciones.append(clave)
+                        time.sleep(0.015)
+                    if len(opciones) > 1:
+                        mez.tomas[nombre] = opciones
+
+            puente._detener_carga = False
+            t = threading.Thread(target=_fondo_pack, args=(banco, diferidos), name="pb-sonidos", daemon=True)
+            puente._hilo_sonidos = t
+            t.start()
+            return info
+
         sintesis.cargar = cargar_android
+        packs.cargar = cargar_pack_android
 
     def _parchear_opciones_y_texto_android(self):
-        """Integra la sección de controles táctiles en Opciones y aclara EntradaTexto solo en Android."""
+        """Integra controles táctiles en Opciones, adapta textos de flechas en menús y protege avisos de ajuste en Android."""
         from juego import menus, menus_juego, menus_opciones
         puente_ref = [self]
         if getattr(menus_opciones, "_android_puente_ref", None) is not None:
@@ -308,6 +543,74 @@ class PuentePuertoBravo:
         menus_opciones.opciones = opciones_android
         menus_juego.opciones = opciones_android
 
+        reemplazos_android = (
+            ("Cambia cada opción con las flechas izquierda y derecha.", "Cambia cada opción con doble toque o deslizando dos dedos a izquierda y derecha."),
+            ("Cambia cada opción con las flechas izquierda y derecha", "Cambia cada opción con doble toque o deslizando dos dedos a izquierda y derecha"),
+            ("Cámbialo con las flechas izquierda y derecha.", "Cámbialo con doble toque o deslizando dos dedos a izquierda y derecha."),
+            ("Elige con las flechas izquierda y derecha", "Elige con doble toque o deslizando dos dedos a izquierda y derecha"),
+            ("Las flechas izquierda y derecha lo cambian.", "Doble toque o dos dedos a izquierda y derecha lo cambian."),
+            ("con las flechas izquierda y derecha", "con doble toque o deslizando dos dedos a izquierda y derecha"),
+            ("Flechas arriba y abajo para moverte, Intro para elegir, izquierda y derecha para cambiar un valor, Escape para volver.",
+             "Desliza para moverte, doble toque para elegir o cambiar, dos dedos a izquierda y derecha para subir o bajar un valor, dos dedos abajo para volver."),
+            ("F1 explica la opción", "Dos dedos arriba explica la opción"),
+            ("F1 la explica", "Dos dedos arriba la explica"),
+            ("Pulsa Intro", "Haz doble toque"),
+            ("También sirve Escape.", "También sirven dos dedos hacia abajo."),
+            ("Copia la carpeta de un pack dentro de data, sonidos.",
+             "Puedes descargar packs en Opciones, Actualizaciones, Componentes, o importar un archivo ZIP en Controles táctiles de Android."),
+        )
+
+        def adaptar_texto_android(texto):
+            t = str(texto or "")
+            for viejo, nuevo in reemplazos_android:
+                if viejo in t:
+                    t = t.replace(viejo, nuevo)
+            return t
+
+        orig_dice_menu = menus._dice_menu
+
+        def dice_menu_android(app, texto):
+            return orig_dice_menu(app, adaptar_texto_android(texto))
+
+        menus._dice_menu = dice_menu_android
+
+        orig_menu_tecla = menus.Menu.tecla
+
+        def menu_tecla_android(menu_obj, ev):
+            k = ev.key
+            ops = menu_obj.opciones
+            if ops and (
+                (k in (pygame.K_LEFT, pygame.K_RIGHT) and ops[menu_obj.i].ajuste)
+                or (k in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE)
+                    and not (k == pygame.K_SPACE and menu_obj._abierto < menu_obj.margen_espacio)
+                    and not (getattr(ev, "mod", 0) & pygame.KMOD_SHIFT and getattr(ops[menu_obj.i], "varios", None) is not None)
+                    and not ops[menu_obj.i].accion and ops[menu_obj.i].ajuste)
+            ):
+                o = ops[menu_obj.i]
+                delta = -1 if k == pygame.K_LEFT else 1
+                antes_txt = o.texto
+                n_voz_antes = len(android_host._registro_voz)
+                menu_obj.app.son("menu_ajuste")
+                o.ajuste(delta)
+                nuevos_voz = android_host._registro_voz[n_voz_antes:]
+                despues_txt = o.texto
+                if nuevos_voz and despues_txt == antes_txt:
+                    # El ajuste dio un aviso explicativo (p. ej. sin packs instalados): no pisarlo con leer()
+                    aviso = adaptar_texto_android(nuevos_voz[-1][0])
+                    if aviso != nuevos_voz[-1][0]:
+                        menu_obj.app.decir(aviso, True)
+                elif nuevos_voz:
+                    extra = " ".join(adaptar_texto_android(txt) for txt, _ in nuevos_voz if txt)
+                    menu_obj.leer()
+                    if extra and extra not in despues_txt:
+                        menu_obj.app.decir(extra, False)
+                else:
+                    menu_obj.leer()
+                return
+            return orig_menu_tecla(menu_obj, ev)
+
+        menus.Menu.tecla = menu_tecla_android
+
         orig_al_entrar = menus.EntradaTexto._al_entrar
 
         def entrada_al_entrar_android(et):
@@ -329,6 +632,27 @@ class PuentePuertoBravo:
     def _configurar_app_android(self, pruebas):
         app = self.app
         app.mez.con_dispositivo = False
+        if not self._ajustes.get("audio_android_inicializado"):
+            cambio_cfg = False
+            try:
+                if not app.cfg["sonido_holgado"]:
+                    app.cfg["sonido_holgado"] = True
+                    cambio_cfg = True
+                if app.cfg["sonidos_a_la_vez"] == "normal":
+                    app.cfg["sonidos_a_la_vez"] = "reducido"
+                    cambio_cfg = True
+                if cambio_cfg:
+                    app.cfg.guardar()
+            except Exception:
+                pass
+            self._ajustes["audio_android_inicializado"] = True
+            self._guardar_ajustes()
+        try:
+            app.mez.holgado = bool(app.cfg["sonido_holgado"])
+            app.mez.poner_limite(app.cfg["sonidos_a_la_vez"])
+        except Exception:
+            app.mez.holgado = True
+            app.mez.poner_limite("reducido")
         if not pruebas:
             app.voz.sapi = True
             app.aplicar_volumenes()
@@ -1119,7 +1443,7 @@ class PuentePuertoBravo:
             self._pulsar_tecla(mapa[o])
 
     # ------------------------------------------------------------------ panel completo de acciones rápidas
-    def _categorias_acciones(self, ctx=None):
+    def _categorias_acciones(self, ctx=None, solo_contexto=False):
         """Construye las categorías de acciones rápidas adaptadas al contexto subyacente."""
         if ctx is None:
             ctx = self._contexto(ignorar_overlay=True)
@@ -1180,19 +1504,42 @@ class PuentePuertoBravo:
             return categorias
 
         if ctx == "menu":
-            categorias.append({
-                "titulo": "Acciones del menú",
-                "acciones": [
-                    a("Ayuda de esta opción", "Escucha qué hace la opción elegida.", pygame.K_F1),
-                    a("Elegir cantidad", "Compra o usa varias unidades de una vez.", pygame.K_RETURN, S),
+            cima = android_menus.pantalla_subyacente(self.app)
+            es_aj = bool(cima and getattr(cima, "opciones", None) and cima.opciones[cima.i].ajuste)
+            acciones_menu = []
+            if es_aj:
+                acciones_menu.extend([
+                    a("Subir o siguiente valor", "Cambia al siguiente valor del ajuste seleccionado.", pygame.K_RIGHT),
+                    a("Bajar o valor anterior", "Cambia al valor anterior del ajuste seleccionado.", pygame.K_LEFT),
+                ])
+            acciones_menu.extend([
+                a("Ayuda de esta opción", "Escucha qué hace la opción elegida.", pygame.K_F1),
+                a("Elegir cantidad", "Compra o usa varias unidades de una vez.", pygame.K_RETURN, S),
+            ])
+            if not es_aj:
+                acciones_menu.extend([
                     a("Subir valor", "Aumenta o cambia el ajuste actual.", pygame.K_RIGHT),
                     a("Bajar valor", "Disminuye el ajuste actual.", pygame.K_LEFT),
-                    a("Ir al principio", "Salta a la primera opción.", pygame.K_HOME),
-                    a("Ir al final", "Salta a la última opción.", pygame.K_END),
-                    a("Repetir opción", "Vuelve a leer la opción actual.", pygame.K_PERIOD),
-                    a("Volver", "Cierra este menú.", pygame.K_ESCAPE),
-                ],
-            })
+                ])
+            acciones_menu.extend([
+                a("Ir al principio", "Salta a la primera opción.", pygame.K_HOME),
+                a("Ir al final", "Salta a la última opción.", pygame.K_END),
+                a("Repetir opción", "Vuelve a leer la opción actual.", pygame.K_PERIOD),
+                a("Volver", "Cierra este menú.", pygame.K_ESCAPE),
+            ])
+            categorias.append({"titulo": "Acciones del menú", "acciones": acciones_menu})
+            if solo_contexto:
+                categorias.append({
+                    "titulo": "Historial de voz y ayuda",
+                    "acciones": [
+                        a("Repetir último mensaje", "Vuelve a oír el último aviso.", pygame.K_PERIOD),
+                        a("Mensaje anterior", "Retrocede en el historial de voz.", pygame.K_PAGEUP),
+                        a("Mensaje siguiente", "Avanza en el historial de voz.", pygame.K_PAGEDOWN),
+                        a("Guía táctil de esta pantalla", "Explica los gestos táctiles actuales.", 0,
+                          callback=lambda: self.app.decir(android_menus.ayuda_contextual_android(self, ctx), True)),
+                    ],
+                })
+                return categorias
         elif ctx == "coche":
             categorias.append({
                 "titulo": "Al volante",

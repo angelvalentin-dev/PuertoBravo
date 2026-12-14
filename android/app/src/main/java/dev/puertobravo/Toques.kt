@@ -22,6 +22,8 @@ class Toques(val enviar: (Orden, Float) -> Unit) {
     private var y0 = 0f
     private var dx = 0f
     private var dy = 0f
+    private var picoDx = 0f
+    private var picoDy = 0f
     private var dedos = 0
     private var sostenido = false
     private var desplazado = false
@@ -34,6 +36,8 @@ class Toques(val enviar: (Orden, Float) -> Unit) {
         y0 = y
         dx = 0f
         dy = 0f
+        picoDx = 0f
+        picoDy = 0f
         dedos = 1
         anterior = 0f
         desplazado = false
@@ -51,6 +55,13 @@ class Toques(val enviar: (Orden, Float) -> Unit) {
         }
     }
 
+    /** Reancla el origen al centroide actual conservando el desplazamiento ya acumulado. */
+    fun reanclar(x: Float, y: Float) {
+        if (dedos == 0) return
+        x0 = x - dx
+        y0 = y - dy
+    }
+
     fun reloj(t: Long, permitirMantener: Boolean) {
         if (permitirMantener && dedos == 1 && !sostenido && !desplazado && t - inicio >= 300) {
             sostenido = true
@@ -61,6 +72,8 @@ class Toques(val enviar: (Orden, Float) -> Unit) {
     fun mover(x: Float, y: Float) {
         dx = x - x0
         dy = y - y0
+        if (abs(dx) > abs(picoDx)) picoDx = dx
+        if (abs(dy) > abs(picoDy)) picoDy = dy
         if (max(abs(dx), abs(dy)) >= umbral) desplazado = true
         if (sostenido && abs(dx - anterior) > 2f) {
             val delta = dx - anterior
@@ -73,16 +86,18 @@ class Toques(val enviar: (Orden, Float) -> Unit) {
         if (dedos == 0) return
         val n = dedos
         dedos = 0
-        val horizontal = abs(dx) > abs(dy)
+        val useDx = if (max(abs(dx), abs(dy)) >= umbral) dx else picoDx
+        val useDy = if (max(abs(dx), abs(dy)) >= umbral) dy else picoDy
+        val horizontal = abs(useDx) > abs(useDy)
         val orden = when {
             sostenido -> Orden.SOLTAR
-            max(abs(dx), abs(dy)) >= umbral -> when {
-                n >= 3 && horizontal -> if (dx < 0) Orden.IZQUIERDA3 else Orden.DERECHA3
-                n >= 3 -> if (dy < 0) Orden.ARRIBA3 else Orden.ABAJO3
-                n == 2 && horizontal -> if (dx < 0) Orden.IZQUIERDA2 else Orden.DERECHA2
-                n == 2 -> if (dy < 0) Orden.ARRIBA2 else Orden.ABAJO2
-                horizontal -> if (dx < 0) Orden.IZQUIERDA else Orden.DERECHA
-                else -> if (dy < 0) Orden.ARRIBA else Orden.ABAJO
+            max(abs(useDx), abs(useDy)) >= umbral -> when {
+                n >= 3 && horizontal -> if (useDx < 0) Orden.IZQUIERDA3 else Orden.DERECHA3
+                n >= 3 -> if (useDy < 0) Orden.ARRIBA3 else Orden.ABAJO3
+                n == 2 && horizontal -> if (useDx < 0) Orden.IZQUIERDA2 else Orden.DERECHA2
+                n == 2 -> if (useDy < 0) Orden.ARRIBA2 else Orden.ABAJO2
+                horizontal -> if (useDx < 0) Orden.IZQUIERDA else Orden.DERECHA
+                else -> if (useDy < 0) Orden.ARRIBA else Orden.ABAJO
             }
             desplazado -> return
             n >= 3 -> Orden.TOQUE3
@@ -94,7 +109,7 @@ class Toques(val enviar: (Orden, Float) -> Unit) {
             }
         }
         sostenido = false
-        enviar(orden, dx)
+        enviar(orden, useDx)
     }
 
     fun cancelar() {
