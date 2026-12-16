@@ -565,6 +565,7 @@ def abrir_menu_ayudas(puente):
 
 def abrir_herramientas_android(puente):
     """Menú integrado de ajustes táctiles y gestión de archivos de Android."""
+    from juego.i18n import tr
     from juego.menus import Menu, Opcion
 
     app = puente.app
@@ -649,6 +650,11 @@ def abrir_herramientas_android(puente):
             ayuda="Asigna a cada gesto de dos o tres dedos la ayuda o acción que prefieras.",
         ),
         Opcion(
+            tr("Sonidos, voces y descargas"),
+            lambda: abrir_audio(puente),
+            ayuda=tr("Elige un paquete instalado, activa voces grabadas o cambia la voz de Android."),
+        ),
+        Opcion(
             "Abrir manual de Puerto Bravo sin conexión",
             abrir_manual,
             ayuda="Abre el manual completo de Puerto Bravo en tu idioma.",
@@ -666,6 +672,80 @@ def abrir_herramientas_android(puente):
     ]
     m = _marcar_overlay(Menu(app, "Controles táctiles y herramientas de Android", ops))
     app.abrir(m)
+
+
+def abrir_audio(puente):
+    from juego import i18n, menus_componentes, packs, voces
+    from juego.i18n import tr
+    from juego.menus import Menu, Opcion
+
+    app = puente.app
+    cfg = app.cfg
+    host = android_host.obtener()
+
+    def sintetizador():
+        return getattr(host, "vozActual", lambda: "")() or tr("predeterminada")
+
+    def cambiar_voz(delta):
+        if not getattr(host, "cambiarVoz", lambda d: False)(delta):
+            app.decir(tr("No hay otra voz local disponible. Revisa los idiomas de síntesis de voz de Android."), True)
+
+    def usar_pack(clave):
+        anterior = cfg["pack_sonidos"]
+        cfg["pack_sonidos"] = clave
+        try:
+            info = app.recargar_sonidos()
+            if clave and not info.get("del_pack"):
+                raise ValueError(clave)
+            cfg.guardar()
+        except (OSError, ValueError, RuntimeError, TypeError):
+            cfg["pack_sonidos"] = anterior
+            app.recargar_sonidos()
+            app.decir(tr("No se pudo cargar el paquete. Se conserva la selección anterior."), True)
+            return
+        app.son("puerta_coche")
+        app.decir(tr("Paquete activo. Se ha guardado la elección."), True)
+
+    def elegir_pack():
+        opciones = [("", tr("Por defecto"))] + [(p["id"], p["nombre"]) for p in packs.listar()]
+        ops = [Opcion(lambda k=k, n=n: n + (tr(", activo") if cfg["pack_sonidos"] == k else ""),
+                      lambda k=k: usar_pack(k),
+                      ayuda=tr("Doble toque para aplicar y guardar. Por defecto recupera los sonidos de serie."))
+               for k, n in opciones]
+        app.abrir(_marcar_overlay(Menu(app, tr("Paquetes instalados"), ops)))
+
+    def idioma():
+        cod = cfg["voces_idioma"]
+        return i18n.nombre_en(cod) if cod in voces.idiomas_grabados() else tr("automático")
+
+    def cambiar_idioma(delta):
+        idiomas = [voces.AUTO] + voces.idiomas_grabados()
+        if len(idiomas) == 1:
+            app.decir(tr("Descarga primero las voces en Componentes."), True)
+            return
+        actual = cfg["voces_idioma"]
+        i = idiomas.index(actual) if actual in idiomas else 0
+        cfg["voces_idioma"] = idiomas[(i + delta) % len(idiomas)]
+        cfg["voces_grabadas"] = True
+        voces.refrescar()
+        cfg.guardar()
+
+    def activar(delta):
+        cfg["voces_grabadas"] = not cfg["voces_grabadas"]
+        cfg.guardar()
+
+    ops = [
+        Opcion(tr("Paquetes instalados"), elegir_pack, ayuda=tr("Explora sin cambiar el sonido. Doble toque aplica la selección.")),
+        Opcion(lambda: tr("Voz de Android: {voz}").format(voz=sintetizador()), ajuste=cambiar_voz,
+               ayuda=tr("Dos dedos a los lados para elegir una voz local para el idioma del juego.")),
+        Opcion(lambda: tr("Voces en las escenas") + ": " + (tr("sí") if cfg["voces_grabadas"] else tr("no")),
+               ajuste=activar, ayuda=tr("Doble toque activa o desactiva las grabaciones.")),
+        Opcion(lambda: tr("Idioma de las voces grabadas") + ": " + idioma(), ajuste=cambiar_idioma,
+               ayuda=tr("Dos dedos a los lados para elegir un idioma instalado y activar las grabaciones.")),
+        Opcion(tr("Componentes"), lambda: menus_componentes.buscar(app),
+               ayuda=tr("Busca descargas y actualizaciones. Al terminar vuelve aquí para elegir el audio.")),
+    ]
+    app.abrir(_marcar_overlay(Menu(app, tr("Sonidos, voces y descargas"), ops)))
 
 
 def abrir_personalizar_gestos(puente):
@@ -766,7 +846,8 @@ def abrir_exportar_partidas(puente):
 
 
 def abrir_teclado_virtual(puente):
-    """Teclado virtual completo organizado por grupos como menú hablado dentro del juego."""
+    """Teclas y combinaciones para pantallas que tienen atajos propios."""
+    from juego.i18n import tr
     from juego.menus import Menu, Opcion
 
     app = puente.app
@@ -784,6 +865,10 @@ def abrir_teclado_virtual(puente):
                 ("Retroceso (Borrar)", pygame.K_BACKSPACE),
                 ("Punto (Repetir)", pygame.K_PERIOD),
                 ("Coma (Cambiar arma)", pygame.K_COMMA),
+                (tr("Insertar"), pygame.K_INSERT),
+                (tr("Suprimir"), pygame.K_DELETE),
+                (tr("Más"), pygame.K_PLUS),
+                (tr("Menos"), pygame.K_MINUS),
             ],
         ),
         (
@@ -813,11 +898,26 @@ def abrir_teclado_virtual(puente):
         ),
     ]
 
+    modificadores = [
+        (0, tr("sin modificadores")),
+        (pygame.KMOD_LCTRL, tr("Control")),
+        (pygame.KMOD_LSHIFT, tr("Mayúsculas")),
+        (pygame.KMOD_LALT, tr("Alt")),
+        (pygame.KMOD_LCTRL | pygame.KMOD_LSHIFT, tr("Control y Mayúsculas")),
+        (pygame.KMOD_LCTRL | pygame.KMOD_LALT, tr("Control y Alt")),
+        (pygame.KMOD_LALT | pygame.KMOD_LSHIFT, tr("Alt y Mayúsculas")),
+    ]
+    indice = 0
+
+    def cambiar_modificador(delta):
+        nonlocal indice
+        indice = (indice + delta) % len(modificadores)
+
     def _abrir_grupo(titulo, teclas):
         ops = [
             Opcion(
                 nombre,
-                lambda k=cod: _ejecutar_tecla_tras_cerrar(puente, k),
+                lambda k=cod: _ejecutar_tecla_tras_cerrar(puente, k, modificadores[indice][0]),
                 ayuda=f"Pulsa {nombre} en la pantalla del juego.",
             )
             for nombre, cod in teclas
@@ -832,6 +932,11 @@ def abrir_teclado_virtual(puente):
         )
         for titulo, teclas in grupos
     ]
+    ops_root.append(Opcion(
+        lambda: tr("Combinar la próxima tecla con {teclas}").format(teclas=modificadores[indice][1]),
+        ajuste=cambiar_modificador,
+        ayuda=tr("Elige con dos dedos a los lados y luego abre un grupo y elige la tecla."),
+    ))
     app.abrir(_marcar_overlay(Menu(app, "Teclado virtual", ops_root)))
 
 

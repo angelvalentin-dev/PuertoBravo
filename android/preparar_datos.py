@@ -17,7 +17,6 @@ EXT_YA_COMPRIMIDAS = frozenset((".flac", ".ogg", ".mp3", ".zip", ".png", ".jpg",
 SECCIONES_BASE = (
     "datos", "mods", "idiomas", "docs",
     os.path.join("sonidos", "por_defecto"),
-    os.path.join("sonidos", "realista"),
 )
 SECCIONES_COMPLETO = ("datos", "mods", "idiomas", "docs", "sonidos", "musica", "radio", "voces")
 

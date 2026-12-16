@@ -11,7 +11,7 @@ juego más nuevo no se ofrece, se dice que no es compatible (componentes.estado(
 """
 from .i18n import es, tr
 
-from . import componentes as C, registro
+from . import componentes as C, registro, voces
 from .menus import Menu, Opcion
 from .menus_actualizar import TEXTO_FUENTE, Tarea, _abrir, texto_progreso
 
@@ -328,12 +328,16 @@ def instalar(app, cuales, publicados=None):
             registro.info("componentes", "Componente instalado", id=c.id, version=c.version)
             estado["hechos"].append(frase)
             estado["reiniciar"] = estado["reiniciar"] or C.reinicio_necesario(c)
+            if c.tipo in ("voces", "mod"):
+                estado["voces"] = True
             if c.tipo == "sonidos" and hasattr(app, "recargar_sonidos"):
                 estado["sonidos"] = True
         return estado
 
     def fin(r, error):
         hechos = estado["hechos"]
+        if estado.get("voces"):
+            voces.refrescar()
         if estado.get("sonidos"):
             try:
                 app.recargar_sonidos()

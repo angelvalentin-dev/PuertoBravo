@@ -15,11 +15,24 @@ fi
 
 "$GRADLE_CMD" :app:assembleDebug "$@"
 
-APK_ORIGEN="app/build/outputs/apk/debug/app-debug.apk"
+directorio=app/build
+sufijo=""
+for opcion in "$@"; do
+    if [[ "$opcion" == "-Ppaginas16k=true" ]]; then
+        directorio=app/build/modernos
+        sufijo="-16k"
+    fi
+done
+APK_ORIGEN="$directorio/outputs/apk/debug/app-debug.apk"
 VERSION=$(python3 -c 'import re; print(re.search(r"VERSION\s*=\s*\"([^\"]+)\"", open("../juego/__init__.py", encoding="utf-8").read()).group(1))')
 mkdir -p build
-APK_DEST="build/PuertoBravo-${VERSION}-android.apk"
+APK_DEST="build/PuertoBravo-${VERSION}-android${sufijo}.apk"
 cp -f "$APK_ORIGEN" "$APK_DEST"
 
 echo "APK generada: $PWD/$APK_DEST ($(du -h "$APK_DEST" | cut -f1))"
-python3 pruebas/verificar_apk.py "$APK_DEST"
+verificacion=()
+if [[ "$sufijo" == "-16k" ]]; then verificacion+=(--16k); fi
+for opcion in "$@"; do
+    if [[ "$opcion" == "-PcontenidoCompleto=true" ]]; then verificacion+=(--completo); fi
+done
+python3 pruebas/verificar_apk.py "$APK_DEST" "${verificacion[@]}"

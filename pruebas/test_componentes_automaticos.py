@@ -46,6 +46,7 @@ def aislar(monkeypatch, tmp_path):
 
 def test_componente_firmado_repara_misma_version_con_archivo_ausente(monkeypatch, tmp_path):
     aislar(monkeypatch, tmp_path)
+    monkeypatch.setattr(rutas, 'base', lambda: str(tmp_path / 'codigo'))
     m, contenido = paquete()
     abrir = red(m, contenido)
     publicados = C.consultar('github', abrir=abrir, claves=(PUBLICA,))
@@ -176,6 +177,7 @@ def test_instalacion_tardia_espera_al_menu_principal(robot, monkeypatch):
 
 def test_un_mod_desactivado_no_se_reinstala_ni_se_activa(monkeypatch, tmp_path):
     aislar(monkeypatch, tmp_path)
+    monkeypatch.setattr(rutas, 'base', lambda: str(tmp_path / 'codigo'))
     m, contenido = paquete()
     abrir = red(m, contenido)
     publicados = C.consultar('github', abrir=abrir, claves=(PUBLICA,))

@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
@@ -108,7 +109,7 @@ def _preparar_data_temporal():
     data_dir = os.path.join(tmp, "data")
     os.makedirs(data_dir)
     for sub in ("datos", "mods", "idiomas", "docs"):
-        os.symlink(str(RAIZ_REPO / "data" / sub), os.path.join(data_dir, sub))
+        shutil.copytree(RAIZ_REPO / "data" / sub, os.path.join(data_dir, sub))
     defecto = os.path.join(data_dir, "sonidos", "por_defecto")
     os.makedirs(defecto)
     shutil.copy2(str(RAIZ_REPO / "data" / "sonidos" / "por_defecto" / "_niveles.json"), os.path.join(defecto, "_niveles.json"))
@@ -129,6 +130,13 @@ class TestShimsYMotorReal(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmp_dir, cls._data_dir = _preparar_data_temporal()
+        # Aísla también el inventario de mods que se crea al abrir una partida real.
+        entorno = patch.dict(os.environ, PUERTOBRAVO_DATA=cls._data_dir, PUERTOBRAVO_IDIOMA="es")
+        entorno.start()
+        cls.addClassCleanup(entorno.stop)
+        programa = patch("juego.actualizador.carpeta_programa", return_value=cls._tmp_dir)
+        programa.start()
+        cls.addClassCleanup(programa.stop)
 
     @classmethod
     def tearDownClass(cls):
@@ -200,7 +208,7 @@ class TestShimsYMotorReal(unittest.TestCase):
         host = _HostFalso()
         puente = puente_android.PuentePuertoBravo()
         try:
-            os.environ.pop("PUERTOBRAVO_IDIOMA", None)
+            os.environ["PUERTOBRAVO_IDIOMA"] = "es"
             st = json.loads(puente.iniciar(data_dir, "es_ES", host, pruebas=False))
             self.assertTrue(st["activo"])
             self.assertEqual(st["idioma"], "es")
@@ -314,6 +322,10 @@ class TestShimsYMotorReal(unittest.TestCase):
             with zipfile.ZipFile(f_zip, "w") as z:
                 z.writestr("../escape.txt", "no")
             self.assertIn("rechazado", puente.importar_archivo(f_zip, "malicioso.zip"))
+            with zipfile.ZipFile(f_zip, "w") as z:
+                z.writestr("data/config/intruso.json", "{}")
+            self.assertIn("rechazado", puente.importar_archivo(f_zip, "malicioso.zip"))
+            self.assertFalse(os.path.exists(os.path.join(data_dir, "config", "intruso.json")))
         finally:
             puente.cerrar()
 
@@ -322,7 +334,7 @@ class TestShimsYMotorReal(unittest.TestCase):
         tmp, data_dir = self._tmp_dir, self._data_dir
         host = _HostFalso()
         puente = puente_android.PuentePuertoBravo()
-        os.environ.pop("PUERTOBRAVO_IDIOMA", None)
+        os.environ["PUERTOBRAVO_IDIOMA"] = "es"
         st = json.loads(puente.iniciar(data_dir, "es_ES", host, pruebas=False))
         if "Asistente" in st["titulo"]:
             idx_skip = next((i for i, m in enumerate(st["menus"]) if "Saltar" in m), 1)
@@ -553,6 +565,48 @@ class TestShimsYMotorReal(unittest.TestCase):
             self.assertIsNotNone(p.gps)
         finally:
             puente.cerrar()
+
+    def test_audio_instalado_gestos_y_foco(self):
+        import android_menus
+        tmp, data_dir, host, puente, _ = self._arrancar_en_partida()
+        origen = Path(data_dir, "sonidos/por_defecto/claxon.flac")
+        archivo = Path(tmp, "prueba.zip")
+        try:
+            with zipfile.ZipFile(archivo, "w") as z:
+                z.write(origen, "data/sonidos/prueba/claxon.flac")
+                z.writestr("data/sonidos/prueba/menu_ok.flac", b"corrupto")
+                z.write(origen, "data/voces/historia_principal_es/prueba.flac")
+            self.assertIn("Voces importadas", puente.importar_archivo(str(archivo), archivo.name))
+            puente.gesto("ABAJO2")
+            android_menus.abrir_audio(puente)
+            puente.gesto("DOBLE")
+            puente.gesto("ABAJO")
+            self.assertEqual(puente.app.cfg["pack_sonidos"], "")
+            puente.gesto("DOBLE")
+            self.assertEqual(puente.app.cfg["pack_sonidos"], "prueba")
+            self.assertGreater(len(puente.app.mez.sonidos["menu_ok"]), 8)
+            puente.gesto("ARRIBA")
+            puente.gesto("DOBLE")
+            self.assertEqual(puente.app.cfg["pack_sonidos"], "")
+            puente.gesto("ABAJO2")
+            for _ in range(3):
+                puente.gesto("ABAJO")
+            puente.gesto("DERECHA2")
+            self.assertEqual(puente.app.cfg["voces_idioma"], "es")
+            self.assertTrue(puente.app.cfg["voces_grabadas"])
+            puente.mando_conectar(27, "Mando USB")
+            puente.paso(0.03)
+            puente.mando_eje(0, 1.0)
+            puente.paso(0.03)
+            self.assertIn(1.0, puente.app.mando.ejes.values())
+            puente.foco(False)
+            self.assertFalse(any(puente.app.mando.ejes.values()))
+            puente.mando_desconectar(27)
+            puente.paso(0.03)
+        finally:
+            puente.cerrar()
+            shutil.rmtree(Path(data_dir, "sonidos/prueba"), ignore_errors=True)
+            shutil.rmtree(Path(data_dir, "voces/historia_principal_es"), ignore_errors=True)
 
     def test_opciones_ajustables_pack_sonidos_y_audio_fluido(self):
         tmp, data_dir, host, puente, st = self._arrancar_en_partida()

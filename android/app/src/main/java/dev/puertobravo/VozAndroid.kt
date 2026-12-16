@@ -22,12 +22,15 @@ class VozAndroid(
 ) {
     private val appCtx = context.applicationContext
     private val principal = Handler(Looper.getMainLooper())
+    private val preferencias = appCtx.getSharedPreferences("voz", Context.MODE_PRIVATE)
+    @Volatile private var opciones = emptyList<android.speech.tts.Voice>()
+    @Volatile private var elegida = ""
     private var tts: TextToSpeech? = null
     private val lista = AtomicBoolean(false)
     private val error = AtomicBoolean(false)
     private val hablandoAhora = AtomicBoolean(false)
     private val seq = AtomicInteger(0)
-    private var idiomaActual = "es"
+    @Volatile private var idiomaActual = "es"
     private var velocidad = 1.0f
     private var tono = 1.0f
     private var volumen = 1.0f
@@ -51,10 +54,13 @@ class VozAndroid(
                         motor.setPitch(tono)
                         motor.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(id: String?) { hablandoAhora.set(true) }
-                            override fun onDone(id: String?) { hablandoAhora.set(false) }
-                            override fun onStop(id: String?, interrupted: Boolean) { hablandoAhora.set(false) }
+                            override fun onDone(id: String?) { finalizar(id) }
+                            override fun onStop(id: String?, interrupted: Boolean) { finalizar(id) }
                             @Deprecated("Compatibilidad con versiones anteriores de Android")
-                            override fun onError(id: String?) { hablandoAhora.set(false) }
+                            override fun onError(id: String?) { finalizar(id) }
+                            private fun finalizar(id: String?) {
+                                if (id == "pb_${seq.get()}") hablandoAhora.set(false)
+                            }
                         })
                         lista.set(true)
                         error.set(false)
@@ -95,6 +101,29 @@ class VozAndroid(
         if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
             motor.setLanguage(Locale(cod))
         }
+        opciones = motor.voices.orEmpty().filter {
+            it.locale.language == loc.language && !it.isNetworkConnectionRequired &&
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+        }.sortedBy { it.name }
+        val guardada = preferencias.getString(cod, "")
+        val voz = opciones.find { it.name == guardada }
+        elegida = if (voz != null && motor.setVoice(voz) == TextToSpeech.SUCCESS) voz.name else ""
+    }
+
+    fun vozActual(): String = elegida
+
+    fun cambiarVoz(delta: Int): Boolean {
+        val disponibles = opciones
+        if (!lista.get() || disponibles.isEmpty()) return false
+        val idioma = idiomaActual
+        val indice = disponibles.indexOfFirst { it.name == elegida } + 1
+        val nueva = disponibles.getOrNull(Math.floorMod(indice + delta, disponibles.size + 1) - 1)
+        val motor = tts ?: return false
+        val resultado = if (nueva == null) motor.setLanguage(localeDe(idioma)) else motor.setVoice(nueva)
+        if (resultado < 0) return false
+        elegida = nueva?.name.orEmpty()
+        preferencias.edit().putString(idioma, elegida).apply()
+        return true
     }
 
     fun cambiarIdioma(cod: String) {

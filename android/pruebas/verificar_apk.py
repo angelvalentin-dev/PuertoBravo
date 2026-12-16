@@ -15,6 +15,7 @@ Comprueba:
 import hashlib
 import io
 import json
+import struct
 import sys
 from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile
@@ -27,9 +28,40 @@ ELF_MAQUINA = {
 }
 
 
+def verificar_alineacion(apk):
+    """Comprueba los segmentos de carga ELF de 64 bits, también en los módulos de Chaquopy."""
+    def comprobar(z):
+        total = 0
+        for nombre in z.namelist():
+            if nombre.endswith(".imy"):
+                with ZipFile(io.BytesIO(z.read(nombre))) as interno:
+                    total += comprobar(interno)
+            elif nombre.endswith(".so"):
+                datos = z.read(nombre)
+                assert datos.startswith(b"\x7fELF\x02\x01"), f"Se esperaba ELF de 64 bits en {nombre}"
+                inicio = struct.unpack_from("<Q", datos, 32)[0]
+                paso, cantidad = struct.unpack_from("<HH", datos, 54)
+                cargas = 0
+                for i in range(cantidad):
+                    tipo, _, offset, direccion, _, _, _, alineacion = struct.unpack_from(
+                        "<IIQQQQQQ", datos, inicio + i * paso)
+                    if tipo == 1:
+                        cargas += 1
+                        assert alineacion >= 16384 and (direccion - offset) % 16384 == 0, nombre
+                assert cargas, f"Sin segmentos de carga en {nombre}"
+                total += 1
+        return total
+
+    total = comprobar(apk)
+    assert total, "No se encontraron bibliotecas nativas"
+    print(f"Bibliotecas de 64 bits alineadas a 16 KiB: {total}")
+
+
 def verificar(ruta_apk: Path):
     assert ruta_apk.is_file(), f"No existe la APK: {ruta_apk}"
     with ZipFile(ruta_apk) as apk:
+        if "--16k" in sys.argv:
+            verificar_alineacion(apk)
         corrupto = apk.testzip()
         assert corrupto is None, f"Entrada corrupta en APK: {corrupto}"
         nombres = set(apk.namelist())
@@ -74,6 +106,8 @@ def verificar(ruta_apk: Path):
             }
             for req in (
                 "puente_android",
+                "android_menus",
+                "importar_audio",
                 "android_host",
                 "pygame/__init__",
                 "pygame/_sdl2/controller",
@@ -97,13 +131,17 @@ def verificar(ruta_apk: Path):
             ]
             assert len(modulos_juego) >= 250, f"Faltan módulos de juego/ en app.imy: solo {len(modulos_juego)}"
 
-        # 4. Validar que numpy está empaquetado en requirements-<abi>.imy
+        # Chaquopy pone las bibliotecas en common cuando solo se compila una ABI.
+        comunes = set()
+        if len(abis) == 1:
+            with ZipFile(io.BytesIO(apk.read(raiz + "requirements-common.imy"))) as req_zip:
+                comunes.update(req_zip.namelist())
         for abi in abis:
             req_imy = f"{raiz}requirements-{abi}.imy"
             assert req_imy in nombres, f"Falta {req_imy}"
             with ZipFile(io.BytesIO(apk.read(req_imy))) as req_zip:
-                req_files = req_zip.namelist()
-                assert any(f.startswith("numpy/") for f in req_files), f"numpy no está empaquetado en {req_imy}"
+                req_files = comunes.union(req_zip.namelist())
+                assert any(f.startswith("numpy/") and "_multiarray_umath" in f and f.endswith(".so") for f in req_files), f"numpy no está empaquetado en {req_imy}"
 
         # 5. Validar assets/puertobravo_data.zip (sin doble compresión)
         data_zip_ruta = "assets/puertobravo_data.zip"
@@ -121,15 +159,15 @@ def verificar(ruta_apk: Path):
             assert "sonidos/por_defecto/_niveles.json" in dfiles, "Falta _niveles.json de sonidos"
             sonidos = [f for f in dfiles if f.startswith("sonidos/por_defecto/") and f.endswith(".flac")]
             assert len(sonidos) >= 800, f"Faltan sonidos por defecto: solo {len(sonidos)}"
-            assert "sonidos/realista/pack.json" in dfiles, "Falta pack.json del pack Realista"
-            sonidos_realista = [f for f in dfiles if f.startswith("sonidos/realista/") and f.endswith(".flac")]
-            assert len(sonidos_realista) >= 800, f"Faltan sonidos del pack Realista: solo {len(sonidos_realista)}"
+            extras = [f for f in dfiles if f.startswith("sonidos/") and not f.startswith("sonidos/por_defecto/")]
+            if "--completo" not in sys.argv:
+                assert not extras, f"Sonidos extra en la APK base: {extras[:3]}"
 
     tam_mb = ruta_apk.stat().st_size / (1024 * 1024)
     print(f"APK VERIFICADA CORRECTAMENTE: {ruta_apk.name} ({tam_mb:.1f} MB)")
     print(
         f"  Python {py_ver} | ABIs: {', '.join(abis)} | Módulos juego/: {len(modulos_juego)} | "
-        f"Sonidos por defecto: {len(sonidos)} | Pack Realista: {len(sonidos_realista)}"
+        f"Sonidos por defecto: {len(sonidos)} | Archivos de packs extra: {len(extras)}"
     )
 
 

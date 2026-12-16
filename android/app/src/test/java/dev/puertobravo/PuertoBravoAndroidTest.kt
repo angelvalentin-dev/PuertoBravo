@@ -15,6 +15,21 @@ import org.robolectric.annotation.Config
 class PuertoBravoAndroidTest {
 
     @Test
+    @Config(sdk = [26, 33, 34, 35])
+    fun accionesAccesiblesYGatillosDigitales() {
+        val recibidas = mutableListOf<Orden>()
+        val pantalla = PantallaJuego(RuntimeEnvironment.getApplication()) { orden, _ -> recibidas.add(orden) }
+        val nodo = pantalla.createAccessibilityNodeInfo()
+        for (accion in nodo.actionList.filter { it.label != null }) {
+            assertTrue(pantalla.performAccessibilityAction(accion.id, null))
+        }
+        assertTrue(recibidas.containsAll(listOf(Orden.TOQUE3, Orden.ARRIBA2, Orden.ABAJO2, Orden.DERECHA2)))
+        assertEquals(4, TecladoAndroid.gatillo(KeyEvent.KEYCODE_BUTTON_L2))
+        assertEquals(5, TecladoAndroid.gatillo(KeyEvent.KEYCODE_BUTTON_R2))
+        assertNull(TecladoAndroid.gatillo(KeyEvent.KEYCODE_BUTTON_A))
+    }
+
+    @Test
     fun gestosMantenerArrastrarYSoltar() {
         val recibidas = mutableListOf<Orden>()
         val g = Toques { o, _ -> recibidas.add(o) }

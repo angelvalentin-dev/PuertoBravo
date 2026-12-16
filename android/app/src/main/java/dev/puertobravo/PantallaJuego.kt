@@ -100,6 +100,25 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
         )
     }
 
+    private val acciones = listOf(
+        Orden.TOQUE3 to "Acciones del juego y teclado virtual",
+        Orden.ARRIBA3 to "Ayudas",
+        Orden.ABAJO2 to "Volver o pausar",
+        Orden.ARRIBA2 to "Dos dedos arriba",
+        Orden.IZQUIERDA2 to "Dos dedos a la izquierda",
+        Orden.DERECHA2 to "Dos dedos a la derecha",
+        Orden.TOQUE2 to "Toque con dos dedos",
+        Orden.ARRIBA to "Deslizar arriba",
+        Orden.ABAJO to "Deslizar abajo",
+        Orden.TOCAR to "Un toque",
+        Orden.IZQUIERDA3 to "Tres dedos a la izquierda",
+        Orden.DERECHA3 to "Tres dedos a la derecha",
+        Orden.ABAJO3 to "Tres dedos abajo",
+        Orden.MANTENER to "Mantener pulsado",
+        Orden.SOLTAR to "Soltar"
+    )
+    private val primeraAccion = 0x7f0f0000
+
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.className = "android.widget.Button"
@@ -108,12 +127,19 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
             .joinToString(". ")
         info.isClickable = true
         info.isScrollable = true
+        acciones.forEachIndexed { i, (_, nombre) ->
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(primeraAccion + i, nombre))
+        }
         info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
         info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
         info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        acciones.getOrNull(action - primeraAccion)?.let { (orden, _) ->
+            ordenar(orden, 0f)
+            return true
+        }
         when (action) {
             AccessibilityNodeInfo.ACTION_CLICK -> ordenar(Orden.DOBLE, 0f)
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> ordenar(Orden.DERECHA, 60f)

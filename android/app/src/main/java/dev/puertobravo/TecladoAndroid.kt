@@ -125,6 +125,12 @@ object TecladoAndroid {
         return mod
     }
 
+    fun gatillo(keyCode: Int): Int? = when (keyCode) {
+        KeyEvent.KEYCODE_BUTTON_L2 -> 4
+        KeyEvent.KEYCODE_BUTTON_R2 -> 5
+        else -> null
+    }
+
     /** Mapea botones de mando Android al índice BOTONES_SDL de juego/mando.py. */
     fun botonMandoSdl(keyCode: Int): Int? = when (keyCode) {
         KeyEvent.KEYCODE_BUTTON_A -> 0

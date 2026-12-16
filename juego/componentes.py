@@ -159,7 +159,6 @@ def _archivos_presentes(archivos):
     y se vuelva a activar en contra de lo que elegiste."""
     if not isinstance(archivos, list) or not archivos:
         return False
-    raiz = rutas.base()
     for rel in archivos:
         if not isinstance(rel, str):
             return False
@@ -167,7 +166,7 @@ def _archivos_presentes(archivos):
         partes = rel.split("/")
         if not rel.startswith("data/") or ":" in rel or ".." in partes:      # con esto basta: no hace falta realpath, que es lento con miles
             return False
-        destino = os.path.join(raiz, *partes)
+        destino = rutas.data(*partes[1:])
         if not os.path.isfile(destino) and not os.path.isfile(_desactivado(destino)):
             return False
     return True
@@ -459,19 +458,18 @@ def instalar(c, progreso=None, cancelado=None, abrir=None):
         archivo, sha256, tamano, urls = c.archivo, c.sha256, c.tamano, c.urls
     carpeta = os.path.join(A.carpeta_trabajo(), "componentes")
     ruta = A.descargar(_Info, carpeta, progreso=progreso, cancelado=cancelado, abrir=abrir)
-    raiz = os.path.realpath(rutas.base())
+    raiz = os.path.realpath(rutas.data())
     nuevos = []                                                  # [(archivo .nuevo, destino)]
     try:
         with zipfile.ZipFile(ruta) as z:
             miembros = _comprobar_zip(z, c.tipo)
             for m in miembros:
                 partes = [p for p in m.filename.replace("\\", "/").split("/") if p]
-                destino = os.path.realpath(os.path.join(raiz, *partes))
+                if m.is_dir():
+                    continue
+                destino = os.path.realpath(os.path.join(raiz, *partes[1:]))
                 if not destino.startswith(raiz + os.sep):
                     raise A.ErrorFirma(tr("El componente contiene rutas no permitidas. No se instala."))
-                if m.is_dir():
-                    os.makedirs(destino, exist_ok=True)
-                    continue
                 if os.path.isfile(_desactivado(destino)) and not os.path.isfile(destino):
                     destino = _desactivado(destino)         # un mod que desactivaste se actualiza, pero sigue desactivado
                 if reparar and os.path.isfile(destino):
@@ -500,7 +498,7 @@ def instalar(c, progreso=None, cancelado=None, abrir=None):
         b = b.replace("\\", "/")
         if ".." in b or not any(b.startswith(p) for p in TIPOS[c.tipo]):
             continue
-        r = os.path.realpath(os.path.join(raiz, *b.split("/")))
+        r = os.path.realpath(os.path.join(raiz, *b.split("/")[1:]))
         if r.startswith(raiz + os.sep) and os.path.isfile(r):
             try:
                 os.remove(r)
@@ -511,5 +509,5 @@ def instalar(c, progreso=None, cancelado=None, abrir=None):
 
 
 def reinicio_necesario(c):
-    """Un idioma o unas voces del idioma en uso se notan al reiniciar; lo demás, al momento o al volver a abrirlo."""
-    return c.tipo in ("idioma", "voces")
+    """El catálogo del idioma en uso se carga al reiniciar; lo demás, al momento o al volver a abrirlo."""
+    return c.tipo == "idioma"

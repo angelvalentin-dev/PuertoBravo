@@ -1,0 +1,114 @@
+name: Compilar APK firmadas
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    name: Compilar ${{ matrix.variante }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - variante: base
+            python: "3.10"
+            modernas: "false"
+            salida: android/app/build
+          - variante: arm64-16k
+            python: "3.13"
+            modernas: "true"
+            salida: android/app/build/modernos
+    env:
+      PUERTOBRAVO_IDIOMA: es
+      PUERTOBRAVO_SIN_PAUSA: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          gradle-version: "8.14.3"
+      - name: Compilar y comprobar los datos del juego
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+          export PUERTOBRAVO_BUILD_PYTHON="$(command -v python)"
+          gradle -p android --no-daemon :app:assembleRelease -Ppaginas16k=${{ matrix.modernas }}
+          comprobaciones=()
+          if [[ "${{ matrix.modernas }}" == true ]]; then comprobaciones+=(--16k); fi
+          python android/pruebas/verificar_apk.py \
+            "${{ matrix.salida }}/outputs/apk/release/app-release-unsigned.apk" "${comprobaciones[@]}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: intermedio-${{ matrix.variante }}
+          path: ${{ matrix.salida }}/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  firmar:
+    name: Firmar y verificar ${{ matrix.variante }}
+    needs: compilar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        variante: [base, arm64-16k]
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: intermedio-${{ matrix.variante }}
+          path: entrada
+      - name: Alinear la APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -P 16 4 entrada/app-release-unsigned.apk alineada.apk
+      - name: Firmar con la clave de distribución
+        shell: bash
+        env:
+          ALMACEN: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          CLAVE: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${ALMACEN:?Falta ANDROID_KEYSTORE_BASE64}" "${CLAVE:?Falta ANDROID_KEYSTORE_PASSWORD}"
+          archivo="$(mktemp "$RUNNER_TEMP/puertobravo.XXXXXXXX")"
+          trap 'rm -f -- "$archivo"' EXIT
+          printf '%s' "$ALMACEN" | base64 --decode > "$archivo"
+          unset ALMACEN
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --ks "$archivo" --ks-type PKCS12 --ks-key-alias puertobravo \
+            --ks-pass env:CLAVE --key-pass env:CLAVE \
+            --out "PuertoBravo-${{ matrix.variante }}.apk" alineada.apk
+      - name: Verificar alineación, firma e identidad del certificado
+        shell: bash
+        run: |
+          set -euo pipefail
+          herramientas="$ANDROID_HOME/build-tools/35.0.0"
+          apk="PuertoBravo-${{ matrix.variante }}.apk"
+          "$herramientas/zipalign" -c -P 16 4 "$apk"
+          "$herramientas/apksigner" verify --verbose --print-certs "$apk" > certificado.txt
+          grep -Fi 'certificate SHA-256 digest: 0fe4564edcee605c31871b80d0e9e2c05595af88ef782f78caa0e4ec03e827d2' certificado.txt
+          sha256sum "$apk" > "$apk.sha256"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: PuertoBravo-${{ matrix.variante }}-firmado
+          path: |
+            PuertoBravo-${{ matrix.variante }}.apk
+            PuertoBravo-${{ matrix.variante }}.apk.sha256
+          if-no-files-found: error
+          compression-level: 0

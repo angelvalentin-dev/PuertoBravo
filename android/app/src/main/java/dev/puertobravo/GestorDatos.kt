@@ -2,6 +2,7 @@ package dev.puertobravo
 
 import android.content.Context
 import android.util.Log
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
@@ -32,6 +33,7 @@ object GestorDatos {
             return destino
         }
 
+        val instalados = archivosInstalados(destino)
         enProgreso("Preparando los datos de Puerto Bravo por primera vez. Espera unos segundos.")
         try {
             ctx.assets.open(ARCHIVO_ZIP).use { crudo ->
@@ -50,7 +52,7 @@ object GestorDatos {
                             salida.mkdirs()
                         } else {
                             // Proteger siempre archivos personales del usuario
-                            val esPersonal = nombre.startsWith("partidas/") ||
+                            val esPersonal = nombre in instalados || nombre.startsWith("partidas/") ||
                                 nombre.startsWith("config/") ||
                                 nombre.startsWith("radio/mi_musica/") ||
                                 nombre.startsWith("voces/propias/")
@@ -79,6 +81,26 @@ object GestorDatos {
             throw e
         }
         return destino
+    }
+
+    // Los recibos del instalador usan rutas relativas a la raíz del juego.
+    private fun archivosInstalados(destino: File): Set<String> {
+        val recibo = File(destino, "componentes.json")
+        if (!recibo.isFile) return emptySet()
+        val archivos = try {
+            JSONObject(recibo.readText()).optJSONObject("archivos") ?: return emptySet()
+        } catch (e: org.json.JSONException) {
+            Log.w(TAG, "Recibo de componentes ilegible", e)
+            return emptySet()
+        }
+        return buildSet {
+            for (id in archivos.keys()) {
+                val lista = archivos.optJSONArray(id) ?: continue
+                for (i in 0 until lista.length()) {
+                    add(lista.optString(i).removePrefix("data/"))
+                }
+            }
+        }
     }
 
     private fun leerVersionAssets(ctx: Context): String = try {

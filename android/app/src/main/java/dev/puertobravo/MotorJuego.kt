@@ -33,6 +33,8 @@ class HostAndroid(
     fun callar() = voz.callar()
     fun braille(texto: String) = enBraille(texto)
     fun estaHablando(): Boolean = voz.estaHablando()
+    fun vozActual() = voz.vozActual()
+    fun cambiarVoz(delta: Int) = voz.cambiarVoz(delta)
     fun ajustarVoz(vel: Int, tono: Int, vol: Int) = voz.ajustar(vel, tono, vol)
     fun vibrar(grave: Double, agudo: Double, ms: Int) = enVibrar(grave, agudo, ms)
 

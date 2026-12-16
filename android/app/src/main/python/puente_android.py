@@ -16,7 +16,7 @@ import os
 import shutil
 import threading
 import time
-import zipfile
+from pathlib import Path
 
 import android_host
 import android_menus
@@ -51,7 +51,7 @@ class _BancoDiferido(dict):
         if super().__contains__(key):
             return True
         with self._lock:
-            info = self._pendientes.pop(key, None)
+            info = self._pendientes.get(key)
         if info is None:
             return False
         ruta, mono, maximo, post = info
@@ -62,9 +62,12 @@ class _BancoDiferido(dict):
                     d = post(d)
                 except Exception:
                     pass
-            super().__setitem__(key, d)
-            return True
-        return False
+        with self._lock:
+            if self._pendientes.get(key) is info:
+                if d is not None and len(d) > 8:
+                    super().__setitem__(key, d)
+                self._pendientes.pop(key, None)
+            return super().__contains__(key)
 
     def __contains__(self, key):
         if super().__contains__(key):
@@ -94,7 +97,7 @@ class PuentePuertoBravo:
         self.app = None
         self._iniciado = False
         self._error = ""
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._sonidos_total = 0
         self._sonidos_listos = 0
         self._banco_dif = None
@@ -244,7 +247,7 @@ class PuentePuertoBravo:
             archivos = sintesis.archivos_de(carpeta)
             marca = os.path.join(carpeta, "_version.txt")
             try:
-                al_dia = open(marca, encoding="utf-8").read().strip() == str(sintesis.VERSION_CACHE)
+                al_dia = Path(marca).read_text(encoding="utf-8").strip() == str(sintesis.VERSION_CACHE)
             except OSError:
                 al_dia = False
             if not al_dia or len(archivos) < len(sintesis.NOMBRES_BASICOS):
@@ -302,12 +305,17 @@ class PuentePuertoBravo:
             pack = cfg["pack_sonidos"]
             ruta = os.path.join(packs.carpeta_packs(), pack) if pack else ""
             con_pack = bool(pack and pack != rutas.POR_DEFECTO and os.path.isdir(ruta))
+            puente._banco_dif = None
+            mez.diferidos.clear()
+            mez._dif_estado.clear()
+            mez._provisional.clear()
             if not con_pack:
+                mez.sonidos = {}
                 return original_packs_cargar(mez, cfg)
             de_serie = sintesis.archivos_de(carpeta)
             marca = os.path.join(carpeta, "_version.txt")
             try:
-                al_dia = open(marca, encoding="utf-8").read().strip() == str(sintesis.VERSION_CACHE)
+                al_dia = Path(marca).read_text(encoding="utf-8").strip() == str(sintesis.VERSION_CACHE)
             except OSError:
                 al_dia = False
             if not al_dia or len(de_serie) < len(sintesis.NOMBRES_BASICOS):
@@ -322,10 +330,15 @@ class PuentePuertoBravo:
             vol_sonidos = cfg["vol_sonidos"] or {}
             igualar_pack = bool(hacer and m.get("igualar", True))
 
-            banco = _BancoDiferido(_cargar_uno)
-            for k in list(mez.sonidos):
-                if k in mez.diferidos:
-                    banco[k] = mez.sonidos[k]
+            respaldos = {archivo: de_serie[n] for n, archivo in archivos_pack.items() if n in de_serie}
+
+            def cargar_con_respaldo(archivo, mono, maximo):
+                datos = _cargar_uno(archivo, mono, maximo)
+                if datos is None and archivo in respaldos:
+                    return _cargar_uno(respaldos[archivo], mono, maximo)
+                return datos
+
+            banco = _BancoDiferido(cargar_con_respaldo)
             mez.sonidos = banco
             mez._var.clear()
             puente._banco_dif = banco
@@ -439,7 +452,7 @@ class PuentePuertoBravo:
             puente._sonidos_listos = 0
 
             for nombre, archivo, mono, maximo, post in inmediatos:
-                d = _cargar_uno(archivo, mono, maximo)
+                d = cargar_con_respaldo(archivo, mono, maximo)
                 if d is not None and len(d) > 8:
                     if post is not None:
                         d = post(d)
@@ -454,8 +467,6 @@ class PuentePuertoBravo:
             mez.datos_tomas.clear()
             mez.tomas.clear()
             mez.ultima_toma.clear()
-            mez.diferidos.clear()
-            mez._dif_estado.clear()
             for k, leer in diferidos_amb.items():
                 mez.diferir(k, leer)
             info["bajo_demanda"] = len(diferidos_amb)
@@ -493,11 +504,16 @@ class PuentePuertoBravo:
                         d = _cargar_uno(archivo, True, sintesis.MAX_EFECTO)
                         if d is not None and len(d) > 8:
                             clave = (nombre, toma)
-                            mez.registrar(clave, packs.igualar(d, [nv_base]))
+                            with puente._lock:
+                                if puente._banco_dif is not mi_banco:
+                                    return
+                                mez.registrar(clave, packs.igualar(d, [nv_base]))
                             opciones.append(clave)
                         time.sleep(0.015)
                     if len(opciones) > 1:
-                        mez.tomas[nombre] = opciones
+                        with puente._lock:
+                            if puente._banco_dif is mi_banco:
+                                mez.tomas[nombre] = opciones
 
             puente._detener_carga = False
             t = threading.Thread(target=_fondo_pack, args=(banco, diferidos), name="pb-sonidos", daemon=True)
@@ -544,6 +560,7 @@ class PuentePuertoBravo:
         menus_juego.opciones = opciones_android
 
         reemplazos_android = (
+            ("voz de Windows", "voz de Android"),
             ("Cambia cada opción con las flechas izquierda y derecha.", "Cambia cada opción con doble toque o deslizando dos dedos a izquierda y derecha."),
             ("Cambia cada opción con las flechas izquierda y derecha", "Cambia cada opción con doble toque o deslizando dos dedos a izquierda y derecha"),
             ("Cámbialo con las flechas izquierda y derecha.", "Cámbialo con doble toque o deslizando dos dedos a izquierda y derecha."),
@@ -654,7 +671,8 @@ class PuentePuertoBravo:
             app.mez.holgado = True
             app.mez.poner_limite("reducido")
         if not pruebas:
-            app.voz.sapi = True
+            if not app.voz.sapi or app.voz.salida is None:
+                app.voz.cambiar(True)
             app.aplicar_volumenes()
         vibrar_orig = app.vibrar
 
@@ -711,8 +729,7 @@ class PuentePuertoBravo:
                         from juego import teclado
                         app.teclas.discard(teclado.traducir(app.cfg, ev.key))
                 elif ev.type == pygame.WINDOWFOCUSLOST:
-                    app.teclas.clear()
-                    app.con_foco = False
+                    self.foco(False)
                 elif ev.type == pygame.WINDOWFOCUSGAINED:
                     app.con_foco = True
             self._paso_coche_tactil(dt)
@@ -812,6 +829,9 @@ class PuentePuertoBravo:
             app.con_foco = bool(tiene_foco)
             if not tiene_foco:
                 self._soltar_tactil()
+                self._pulsos_temporales.clear()
+                app.mando._soltar_todo()
+                app.mando._de_combo.clear()
                 app.teclas.clear()
                 app.voz.callar()
                 if self._contexto() in ("pie", "coche"):
@@ -1740,30 +1760,8 @@ class PuentePuertoBravo:
                 shutil.copy2(ruta_origen, dest)
                 return f"Mod importado: {nombre}. Reinicia para aplicarlo."
             if ext == ".zip":
-                with zipfile.ZipFile(ruta_origen) as z:
-                    nombres = z.namelist()
-                    for n in nombres:
-                        if n.startswith("/") or ".." in n.split("/"):
-                            return "Archivo ZIP rechazado por contener rutas no válidas."
-                    if any(n.startswith("data/") for n in nombres):
-                        for n in nombres:
-                            if n.startswith("data/") and not n.endswith("/"):
-                                rel = n[len("data/"):]
-                                dest = os.path.join(self._carpeta_data, rel)
-                                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                                with z.open(n) as src, open(dest, "wb") as dst:
-                                    shutil.copyfileobj(src, dst)
-                        return "Paquete de datos importado correctamente."
-                    base = os.path.splitext(nombre)[0]
-                    dest_pack = os.path.join(self._carpeta_data, "sonidos", base)
-                    os.makedirs(dest_pack, exist_ok=True)
-                    for n in nombres:
-                        if not n.endswith("/"):
-                            dest = os.path.join(dest_pack, n)
-                            os.makedirs(os.path.dirname(dest), exist_ok=True)
-                            with z.open(n) as src, open(dest, "wb") as dst:
-                                shutil.copyfileobj(src, dst)
-                    return f"Pack de sonidos importado en {base}."
+                from importar_audio import importar
+                return importar(self.app, ruta_origen, Path(nombre).stem)
             return f"Formato no reconocido: {ext or nombre}."
         except Exception as e:
             return f"No se pudo importar {nombre}: {e}"

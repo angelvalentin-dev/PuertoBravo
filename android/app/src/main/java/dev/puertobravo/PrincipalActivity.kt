@@ -100,7 +100,8 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
     private var receptorRegistrado = false
     private val ejesPrevios = HashMap<Int, Float>()
     private val hatsPrevios = HashMap<Int, Boolean>()
-    private val mandosVistos = HashSet<Int>()
+    private var mandoActivo: Int? = null
+    private var entradaLista = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -150,7 +151,6 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         pantalla.setOnTouchListener { _, e -> procesarToque(e) }
 
         motor.iniciar()
-        bucle.postDelayed({ detectarMandosConectados() }, 1200)
     }
 
     private fun activarModoInmersivo() {
@@ -230,6 +230,8 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
 
     private fun alPerderFocoAudio() {
         toques.cancelar()
+        ejesPrevios.clear()
+        hatsPrevios.clear()
         motor.audio.pausar()
         voz.callar()
         if (motor.estaListo()) motor.foco(false)
@@ -281,6 +283,10 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
 
     // ------------------------------------------------------------------ estado desde Python
     private fun alRecibirEstado(estado: JSONObject) {
+        if (!entradaLista && motor.estaListo()) {
+            entradaLista = true
+            detectarMandosConectados()
+        }
         ultimoEstado = estado
         if (!estado.optBoolean("activo", true) && estado.optString("contexto") != "cargando") {
             finish()
@@ -370,12 +376,7 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
     // ------------------------------------------------------------------ teclado físico y mandos
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (esEventoMando(event)) {
-            val b = TecladoAndroid.botonMandoSdl(keyCode)
-            if (b != null && event.repeatCount == 0) {
-                asegurarMandoRegistrado(event.device)
-                motor.mandoBoton(b, true)
-                return true
-            }
+            if (procesarBoton(event, true)) return true
         }
         if (event.repeatCount > 0) return super.onKeyDown(keyCode, event)
         if (keyCode == KeyEvent.KEYCODE_BACK) {
@@ -399,11 +400,7 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (esEventoMando(event)) {
-            val b = TecladoAndroid.botonMandoSdl(keyCode)
-            if (b != null) {
-                motor.mandoBoton(b, false)
-                return true
-            }
+            if (procesarBoton(event, false)) return true
         }
         val k = TecladoAndroid.aPygame(keyCode)
         if (k != null) {
@@ -413,17 +410,30 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         return super.onKeyUp(keyCode, event)
     }
 
+    private fun procesarBoton(event: KeyEvent, abajo: Boolean): Boolean {
+        val eje = TecladoAndroid.gatillo(event.keyCode)
+        val boton = TecladoAndroid.botonMandoSdl(event.keyCode)
+        if (eje == null && boton == null) return false
+        if (event.repeatCount > 0 || !asegurarMandoRegistrado(event.device)) return true
+        if (eje != null) enviarEje(eje, if (abajo) 1f else 0f)
+        if (boton != null) enviarHat(boton, abajo)
+        return true
+    }
+
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        if ((event.source and InputDevice.SOURCE_JOYSTICK) != 0 && event.action == MotionEvent.ACTION_MOVE) {
-            asegurarMandoRegistrado(event.device)
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.action == MotionEvent.ACTION_MOVE) {
+            if (!asegurarMandoRegistrado(event.device)) return true
+            val dispositivo = event.device ?: return true
+            fun admite(eje: Int) = dispositivo.getMotionRange(eje, event.source) != null
             enviarEje(0, event.getAxisValue(MotionEvent.AXIS_X))
             enviarEje(1, event.getAxisValue(MotionEvent.AXIS_Y))
             enviarEje(2, event.getAxisValue(MotionEvent.AXIS_Z))
             enviarEje(3, event.getAxisValue(MotionEvent.AXIS_RZ))
             val lt = maxOf(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE))
             val rt = maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS))
-            enviarEje(4, lt)
-            enviarEje(5, rt)
+            if (admite(MotionEvent.AXIS_LTRIGGER) || admite(MotionEvent.AXIS_BRAKE)) enviarEje(4, lt)
+            if (admite(MotionEvent.AXIS_RTRIGGER) || admite(MotionEvent.AXIS_GAS)) enviarEje(5, rt)
+            if (!admite(MotionEvent.AXIS_HAT_X) && !admite(MotionEvent.AXIS_HAT_Y)) return true
             val hx = event.getAxisValue(MotionEvent.AXIS_HAT_X)
             val hy = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
             enviarHat(13, hx < -0.5f)
@@ -445,7 +455,7 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     private fun enviarHat(boton: Int, abajo: Boolean) {
-        if (hatsPrevios[boton] != abajo) {
+        if ((hatsPrevios[boton] ?: false) != abajo) {
             hatsPrevios[boton] = abajo
             motor.mandoBoton(boton, abajo)
         }
@@ -453,15 +463,18 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
 
     private fun esEventoMando(e: KeyEvent): Boolean {
         val s = e.source
-        return (s and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+        return e.device?.supportsSource(InputDevice.SOURCE_GAMEPAD) == true ||
+            (s and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (s and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
     }
 
-    private fun asegurarMandoRegistrado(dev: InputDevice?) {
-        if (dev == null || !motor.estaListo()) return
-        if (mandosVistos.add(dev.id)) {
-            motor.mandoConectar(dev.id, dev.name ?: "Mando Bluetooth")
+    private fun asegurarMandoRegistrado(dev: InputDevice?): Boolean {
+        if (dev == null || !motor.estaListo()) return false
+        if (mandoActivo == null) {
+            mandoActivo = dev.id
+            motor.mandoConectar(dev.id, dev.name ?: "Mando Android")
         }
+        return mandoActivo == dev.id
     }
 
     private fun detectarMandosConectados() {
@@ -488,12 +501,16 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     override fun onInputDeviceRemoved(deviceId: Int) {
-        if (mandosVistos.remove(deviceId) && motor.estaListo()) {
+        if (mandoActivo == deviceId) {
+            mandoActivo = null
+            ejesPrevios.clear()
+            hatsPrevios.clear()
             motor.mandoDesconectar(deviceId)
+            detectarMandosConectados()
         }
     }
 
-    override fun onInputDeviceChanged(deviceId: Int) {}
+    override fun onInputDeviceChanged(deviceId: Int) = onInputDeviceAdded(deviceId)
 
     // ------------------------------------------------------------------ teclado nativo solo para texto libre
     private fun abrirDialogoTextoDesdePython(titulo: String, inicial: String, maximo: Int, secreto: Boolean) {
@@ -598,7 +615,7 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
             Thread {
                 try {
                     val nombre = nombreDesdeUri(uri) ?: "archivo_importado"
-                    val temp = File(cacheDir, "import_${System.currentTimeMillis()}_$nombre")
+                    val temp = File.createTempFile("import_", ".tmp", cacheDir)
                     contentResolver.openInputStream(uri)?.use { inp ->
                         FileOutputStream(temp).use { out -> inp.copyTo(out) }
                     }

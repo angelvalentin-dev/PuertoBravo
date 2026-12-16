@@ -21,11 +21,18 @@ val codigoVersion: Int = run {
     maj * 10000 + min * 100 + pat
 }
 
+// Las ruedas de NumPy para Python 3.13 admiten páginas de 16 KiB y requieren 64 bits.
+val paginas16k = project.findProperty("paginas16k") == "true"
 val abisObjetivo: List<String> = (project.findProperty("abis") as String?)
     ?.split(",")
     ?.map { it.trim() }
     ?.filter { it.isNotEmpty() }
-    ?: listOf("arm64-v8a", "armeabi-v7a")
+    ?: if (paginas16k) listOf("arm64-v8a") else listOf("arm64-v8a", "armeabi-v7a")
+
+if (paginas16k) {
+    require(abisObjetivo.all { it in listOf("arm64-v8a", "x86_64") })
+    layout.buildDirectory.set(project.file("build/modernos"))
+}
 
 val contenidoCompleto: Boolean = (project.findProperty("contenidoCompleto") as String?)?.toBoolean() ?: false
 
@@ -111,7 +118,7 @@ android {
 
 chaquopy {
     defaultConfig {
-        version = "3.10"
+        version = if (paginas16k) "3.13" else "3.10"
         buildPython(pythonCompilacion)
         pip {
             install("numpy==1.26.2")

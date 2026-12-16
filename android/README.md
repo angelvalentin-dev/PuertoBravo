@@ -4,6 +4,14 @@ Aplicación completa de **Puerto Bravo: Ley del Asfalto** para Android (API 26 e
 
 [Guía del jugador para Android](Guia.txt)
 
+## APK de distribución firmadas
+
+En GitHub, abre **Actions → Compilar APK firmadas → Run workflow** y elige la rama de confianza que quieras compilar. El flujo es manual. Genera las variantes base y ARM64 de 16 KiB sin publicar una versión. En los artefactos de la ejecución descarga los que terminan en `-firmado`. Cada uno contiene la APK y su suma SHA-256.
+
+La compilación y la firma se ejecutan en máquinas separadas. El paso de firma usa los secretos de Actions `ANDROID_KEYSTORE_BASE64` (almacén PKCS12 en Base64) y `ANDROID_KEYSTORE_PASSWORD` (contraseña común del almacén y de la clave con alias `puertobravo`). El flujo comprueba la huella pública del certificado antes de entregar la APK. Conserva una copia de seguridad del almacén y guarda la contraseña por separado. Para actualizar una instalación se necesita la misma clave de firma.
+
+[Comprobaciones por versión de Android](Verificacion.md)
+
 ## Qué replica respecto a la versión de Windows
 
 - **Motor y reglas 100 % idénticos**: corre el código real de `juego/` dentro de Android mediante Chaquopy (Python 3.10 + NumPy), leyendo el mismo `data/datos`, los mismos mods de `data/mods` y las mismas traducciones de `data/idiomas`.
@@ -27,15 +35,16 @@ El proyecto usa Gradle, Android Gradle Plugin 8.6.1, Kotlin 2.0.21 y Chaquopy 17
 
 ## Compilación y pruebas
 
-Requisitos: Java 17+, Gradle 8.8+, Android SDK (API 34) y Python 3.
+Usa JDK 21, Gradle 8.14.3 y el SDK de Android con API 34. Indica en PUERTOBRAVO_BUILD_PYTHON la ruta absoluta de Python 3.10 para la APK base o de Python 3.13 para la variante de 16 KiB. Esta última se genera en app/build/modernos y solo admite arquitecturas de 64 bits.
 
 ```bash
 cd android
 ./probar.sh                              # Pruebas de integración Python + pruebas Kotlin/Robolectric
 ./compilar.sh                            # Compila y verifica build/PuertoBravo-<version>-android.apk
+./compilar.sh -Ppaginas16k=true          # ARM64 con Python 3.13 y NumPy para páginas de 16 KiB
 ./compilar.sh -Pabis=arm64-v8a           # APK más ligera solo para ARM64
 ./compilar.sh -Pabis=arm64-v8a,x86_64    # Incluye soporte para emuladores x86_64
 ./compilar.sh -PcontenidoCompleto=true   # Incluye también radio, música, packs extra y voces en el APK
 ```
 
-La APK base incluye el motor completo, todos los datos, los 11 mods de serie, los 7 idiomas, todos los manuales, los 851 sonidos por defecto y el pack de sonidos **Realista** (carga en ~2 segundos y cambia de pack al instante gracias a la decodificación progresiva en segundo plano). Otros packs de sonidos, voces grabadas, radio y música pueden descargarse directamente desde *Opciones → Actualizaciones → Componentes*, importarse como `.zip` desde *Herramientas de Android* o empaquetarse sin conexión con `-PcontenidoCompleto=true`.
+La APK base incluye el motor, los datos, los mods de serie, los idiomas, los manuales y solo el audio predeterminado. Realista se descarga como los demás paquetes. En Opciones → Controles táctiles y herramientas de Android → Sonidos, voces y descargas se accede al catálogo y se selecciona el audio. La instalación conserva los componentes descargados con recibo. La opción de compilación completa es para uso sin conexión.
