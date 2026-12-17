@@ -28,7 +28,9 @@ object GestorDatos {
         val versionActual = if (marca.isFile) marca.readText().trim() else ""
 
         if (versionEmpaquetada.isNotEmpty() && versionActual == versionEmpaquetada &&
-            File(destino, "datos").isDirectory
+            File(destino, "datos").listFiles()?.isNotEmpty() == true &&
+            File(destino, "sonidos/por_defecto/_niveles.json").isFile &&
+            File(destino, "docs/manual_es.html").isFile
         ) {
             return destino
         }

@@ -29,6 +29,7 @@ class VozAndroid(
     private val lista = AtomicBoolean(false)
     private val error = AtomicBoolean(false)
     private val hablandoAhora = AtomicBoolean(false)
+    private val mensajes = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val seq = AtomicInteger(0)
     @Volatile private var idiomaActual = "es"
     private var velocidad = 1.0f
@@ -57,8 +58,13 @@ class VozAndroid(
                             override fun onDone(id: String?) { finalizar(id) }
                             override fun onStop(id: String?, interrupted: Boolean) { finalizar(id) }
                             @Deprecated("Compatibilidad con versiones anteriores de Android")
-                            override fun onError(id: String?) { finalizar(id) }
+                            override fun onError(id: String?) {
+                                val aviso = id?.let { mensajes.remove(it) }
+                                finalizar(id)
+                                if (activa && aviso != null) enAvisoAccesible(aviso)
+                            }
                             private fun finalizar(id: String?) {
+                                if (id != null) mensajes.remove(id)
                                 if (id == "pb_${seq.get()}") hablandoAhora.set(false)
                             }
                         })
@@ -75,6 +81,10 @@ class VozAndroid(
                     } else {
                         error.set(true)
                         lista.set(false)
+                        val aviso = synchronized(pendientes) {
+                            pendientes.lastOrNull()?.first.also { pendientes.clear() }
+                        }
+                        if (activa && aviso != null) enAvisoAccesible(aviso)
                         Log.w("PB_Voz", "TextToSpeech no se pudo inicializar: $resultado")
                     }
                 }
@@ -151,28 +161,32 @@ class VozAndroid(
 
     fun hablar(texto: String, interrumpir: Boolean) {
         if (texto.isBlank() || !activa) return
-        if (!lista.get()) {
-            if (error.get()) {
-                enAvisoAccesible(texto)
-            } else {
-                synchronized(pendientes) {
-                    if (interrumpir) pendientes.clear()
-                    pendientes.add(texto to interrumpir)
-                    if (pendientes.size > 12) pendientes.removeAt(0)
-                }
-            }
-            return
-        }
         principal.post {
+            if (!activa) return@post
+            if (!lista.get()) {
+                if (error.get()) {
+                    enAvisoAccesible(texto)
+                } else {
+                    synchronized(pendientes) {
+                        if (interrumpir) pendientes.clear()
+                        pendientes.add(texto to interrumpir)
+                        if (pendientes.size > 12) pendientes.removeAt(0)
+                    }
+                }
+                return@post
+            }
             val motor = tts ?: return@post
             val modo = if (interrumpir) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             val params = Bundle().apply {
                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volumen)
             }
             val id = "pb_${seq.incrementAndGet()}"
+            if (interrumpir) mensajes.clear()
+            mensajes[id] = texto
             hablandoAhora.set(true)
             val res = motor.speak(texto, modo, params, id)
             if (res == TextToSpeech.ERROR) {
+                mensajes.remove(id)
                 hablandoAhora.set(false)
                 enAvisoAccesible(texto)
             }
@@ -180,9 +194,10 @@ class VozAndroid(
     }
 
     fun callar() {
-        hablandoAhora.set(false)
-        synchronized(pendientes) { pendientes.clear() }
         principal.post {
+            hablandoAhora.set(false)
+            synchronized(pendientes) { pendientes.clear() }
+            mensajes.clear()
             try { tts?.stop() } catch (_: Exception) {}
         }
     }

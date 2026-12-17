@@ -307,7 +307,22 @@ class TestShimsYMotorReal(unittest.TestCase):
             f_save = os.path.join(tmp, "mi_partida.json")
             open(f_save, "w", encoding="utf-8").write('{"jugador": {"dinero": 100}}')
             self.assertIn("Partida importada", puente.importar_archivo(f_save, "mi_partida.json"))
-            self.assertTrue(os.path.isfile(os.path.join(data_dir, "partidas", "mi_partida.json")))
+            from juego import menus_partidas
+            ocupadas = [n for n in menus_partidas.NUMERADAS if not menus_partidas.ranura_libre(n)]
+            self.assertEqual(len(ocupadas), 2)
+            nueva = next(n for n in ocupadas if n != "1")
+            self.assertEqual(menus_partidas.leer_ranura(nueva)["jugador"]["dinero"], 100)
+            anterior = menus_partidas.leer_ranura("1")
+            self.assertIn("Partida importada", puente.importar_archivo(f_save, "partida_1.json"))
+            self.assertEqual(menus_partidas.leer_ranura("1"), anterior)
+            Path(f_save).write_bytes(b"")
+            self.assertIn("No se pudo importar", puente.importar_archivo(f_save, "partida_4.pbs"))
+            Path(f_save).write_text('{"version":99999,"jugador":{"dinero":100}}', encoding="utf-8")
+            self.assertIn("No se pudo importar", puente.importar_archivo(f_save, "partida_4.json"))
+            self.assertTrue(menus_partidas.ranura_libre("4"))
+            with patch.object(menus_partidas, "ranura_libre", return_value=False):
+                self.assertIn("No hay ranuras", puente.importar_archivo(partidas[0]["ruta"], "partida_1.json"))
+            self.assertEqual(menus_partidas.leer_ranura("1"), anterior)
 
             f_mod = os.path.join(tmp, "mi_mod.json")
             open(f_mod, "w", encoding="utf-8").write('{"nombre": "Mod de prueba", "lugares": []}')

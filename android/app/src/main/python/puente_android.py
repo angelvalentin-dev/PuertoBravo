@@ -20,6 +20,7 @@ from pathlib import Path
 
 import android_host
 import android_menus
+import pistas_android
 import pygame
 
 # Sonidos prioritarios que se cargan de inmediato al abrir para que el menú responda al instante.
@@ -1741,21 +1742,32 @@ class PuentePuertoBravo:
                 dest = os.path.join(self._carpeta_data, "radio", "mi_musica", nombre)
                 shutil.copy2(ruta_origen, dest)
                 return f"Música añadida a Mi música: {nombre}."
-            if ext == ".pbs":
-                dest = os.path.join(self._carpeta_data, "partidas", nombre)
-                shutil.copy2(ruta_origen, dest)
-                return f"Partida importada: {nombre}."
+            if ext in (".pbs", ".json"):
+                from juego import cifrado, menus_partidas
+                datos = cifrado.leer_json(ruta_origen)
+                es_partida = isinstance(datos, dict) and any(
+                    clave in datos for clave in ("jugador", "j", "version_guardado", "dinero")
+                )
+                if ext == ".pbs" or es_partida:
+                    if not isinstance(datos, dict) or not isinstance(datos.get("jugador"), dict) or not datos["jugador"]:
+                        return "No se pudo importar. Partida no válida."
+                    from juego.partida import migrar
+                    datos = migrar(datos)
+                    # El motor solo enumera nombres canónicos. Nunca reemplazar una ranura ocupada.
+                    preferida = Path(nombre).stem.removeprefix("partida_")
+                    orden = sorted(menus_partidas.NUMERADAS, key=lambda n: n != preferida)
+                    libre = next((n for n in orden if menus_partidas.ranura_libre(n)), None)
+                    if libre is None:
+                        return "No hay ranuras libres. No se ha sustituido ninguna partida."
+                    datos["ranura"] = libre
+                    destino = menus_partidas._archivo(libre, ext)
+                    cifrado.escribir_json(destino, datos, cifrado=ext == ".pbs")
+                    return f"Partida importada en la ranura {libre}."
             if ext == ".pbm":
                 dest = os.path.join(self._carpeta_data, "mods", nombre)
                 shutil.copy2(ruta_origen, dest)
                 return f"Mod importado: {nombre}. Reinicia para aplicarlo."
             if ext == ".json":
-                with open(ruta_origen, encoding="utf-8") as f:
-                    d = json.load(f)
-                if isinstance(d, dict) and ("jugador" in d or "j" in d or "version_guardado" in d or "dinero" in d):
-                    dest = os.path.join(self._carpeta_data, "partidas", nombre)
-                    shutil.copy2(ruta_origen, dest)
-                    return f"Partida importada: {nombre}."
                 dest = os.path.join(self._carpeta_data, "mods", nombre)
                 shutil.copy2(ruta_origen, dest)
                 return f"Mod importado: {nombre}. Reinicia para aplicarlo."
@@ -1915,7 +1927,7 @@ class PuentePuertoBravo:
             "principal": principal,
             "posicion": posicion,
             "detalle": detalle,
-            "gesto": gesto,
+            "gesto": pistas_android.pista(i18n.actual(), ctx, es_ajustable, self._ajustes["modo_conduccion_tactil"], gesto),
             "menus": menus,
             "indice_menu": indice_menu,
             "es_ajustable": es_ajustable,

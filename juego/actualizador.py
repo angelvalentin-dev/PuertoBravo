@@ -343,7 +343,7 @@ def _info(m, url_manifiesto, fuente, ambas):
     tamano = m.get("size")
     if not version_valida(version):                      # solo cifras y puntos: va escrita en el .bat del instalador
         raise ErrorFirma(tr("El número de la versión anunciada no es válido."))
-    if not archivo or os.path.basename(archivo) != archivo or not archivo.lower().endswith(".zip"):
+    if not archivo or "\\" in archivo or "/" in archivo or os.path.basename(archivo) != archivo or not archivo.lower().endswith(".zip"):
         raise ErrorFirma(tr("El nombre del archivo de la versión no es válido."))
     if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
         raise ErrorFirma(tr("La huella del archivo de la versión no es válida."))

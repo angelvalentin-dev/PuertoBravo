@@ -69,8 +69,10 @@ def calcular_huella(archivos, completo: bool) -> str:
     h = hashlib.sha256()
     h.update(b"completo=1\n" if completo else b"completo=0\n")
     for p, rel in archivos:
-        st = p.stat()
-        h.update(f"{rel}|{st.st_size}|{st.st_mtime_ns}\n".encode("utf-8"))
+        h.update(f"{rel}|{p.stat().st_size}\n".encode("utf-8"))
+        with p.open("rb") as entrada:
+            for bloque in iter(lambda: entrada.read(1024 * 1024), b""):
+                h.update(bloque)
     return h.hexdigest()[:24]
 
 

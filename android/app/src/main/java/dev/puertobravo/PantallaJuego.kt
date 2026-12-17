@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
@@ -37,6 +38,8 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
     private var colorBanda = Color.rgb(16, 42, 61)
     private var escalaLetra = 1.0f
 
+    private var idioma = "es"
+    private val aguja = Path()
     private val tinta = Paint(Paint.ANTI_ALIAS_FLAG)
 
     init {
@@ -55,10 +58,12 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
         val nGesto = estado.optString("gesto", "")
         val nBrujula = estado.optJSONObject("brujula")
 
-        val textoCambio = nTitulo != titulo || nPrincipal != principal || nPosicion != posicion || nDetalle != detalle
+        val nuevoIdioma = estado.optString("idioma", idioma)
+        val textoCambio = nuevoIdioma != idioma || nContexto != contexto || nGesto != gesto || nTitulo != titulo || nPrincipal != principal || nPosicion != posicion || nDetalle != detalle
         var visualCambio = textoCambio || nContexto != contexto || nGesto != gesto ||
             (nBrujula?.toString() != brujula?.toString())
 
+        idioma = nuevoIdioma
         contexto = nContexto
         titulo = nTitulo
         principal = nPrincipal
@@ -117,6 +122,16 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
         Orden.MANTENER to "Mantener pulsado",
         Orden.SOLTAR to "Soltar"
     )
+    // Mantener el mismo orden que en acciones para conservar los identificadores de TalkBack.
+    private val etiquetas = mapOf(
+        "en" to "Game actions and keyboard|Help|Back or pause|Two fingers up|Two fingers left|Two fingers right|Two-finger tap|Swipe up|Swipe down|Tap|Three fingers left|Three fingers right|Three fingers down|Hold|Release",
+        "pt" to "Ações e teclado|Ajuda|Voltar ou pausar|Dois dedos para cima|Dois dedos à esquerda|Dois dedos à direita|Toque com dois dedos|Deslizar para cima|Deslizar para baixo|Toque|Três dedos à esquerda|Três dedos à direita|Três dedos para baixo|Manter pressionado|Soltar",
+        "pl" to "Akcje i klawiatura|Pomoc|Wróć lub wstrzymaj|Dwa palce w górę|Dwa palce w lewo|Dwa palce w prawo|Stuknij dwoma palcami|Przesuń w górę|Przesuń w dół|Stuknij|Trzy palce w lewo|Trzy palce w prawo|Trzy palce w dół|Przytrzymaj|Puść",
+        "ru" to "Действия и клавиатура|Справка|Назад или пауза|Два пальца вверх|Два пальца влево|Два пальца вправо|Касание двумя пальцами|Вверх|Вниз|Касание|Три пальца влево|Три пальца вправо|Три пальца вниз|Удерживать|Отпустить",
+        "vi" to "Tác vụ và bàn phím|Trợ giúp|Quay lại hoặc tạm dừng|Hai ngón lên|Hai ngón sang trái|Hai ngón sang phải|Chạm hai ngón|Vuốt lên|Vuốt xuống|Chạm|Ba ngón sang trái|Ba ngón sang phải|Ba ngón xuống|Nhấn giữ|Thả",
+        "zh" to "操作和键盘|帮助|返回或暂停|双指上滑|双指左滑|双指右滑|双指轻触|上滑|下滑|轻触|三指左滑|三指右滑|三指下滑|按住|松开"
+    ).mapValues { it.value.split('|') }
+
     private val primeraAccion = 0x7f0f0000
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
@@ -127,12 +142,28 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
             .joinToString(". ")
         info.isClickable = true
         info.isScrollable = true
-        acciones.forEachIndexed { i, (_, nombre) ->
-            info.addAction(AccessibilityNodeInfo.AccessibilityAction(primeraAccion + i, nombre))
+        acciones.forEachIndexed { i, (orden, nombre) ->
+            if (orden in listOf(Orden.MANTENER, Orden.SOLTAR) && contexto !in listOf("pie", "coche", "pantalla")) {
+                return@forEachIndexed
+            }
+            if (orden == Orden.TOCAR && contexto in listOf("menu", "texto")) return@forEachIndexed
+            val etiqueta = etiquetas[idioma]?.getOrNull(i) ?: nombre
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(primeraAccion + i, etiqueta))
         }
         info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
         info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
         info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    }
+
+    var recibirToque: ((MotionEvent) -> Boolean)? = null
+
+    override fun onTouchEvent(event: MotionEvent): Boolean =
+        recibirToque?.invoke(event) ?: super.onTouchEvent(event)
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        ordenar(Orden.DOBLE, 0f)
+        return true
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
@@ -141,7 +172,7 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
             return true
         }
         when (action) {
-            AccessibilityNodeInfo.ACTION_CLICK -> ordenar(Orden.DOBLE, 0f)
+            AccessibilityNodeInfo.ACTION_CLICK -> return performClick()
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> ordenar(Orden.DERECHA, 60f)
             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> ordenar(Orden.IZQUIERDA, -60f)
             else -> return super.performAccessibilityAction(action, arguments)
@@ -179,7 +210,7 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
         val h = height / d
         val apaisado = w > h
         val baseEscala = minOf(1f, h / (if (apaisado) 340f else 560f), w / 320f)
-        val esc = baseEscala * (0.85f + 0.15f * escalaLetra)
+        val esc = baseEscala * maxOf(escalaLetra, resources.configuration.fontScale).coerceAtMost(2.4f)
         val margen = 18f * baseEscala
         val mostrarBrujula = brujula != null
         val ancho = (if (apaisado && mostrarBrujula) w * 0.64f else w) - margen * 2
@@ -214,7 +245,8 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
                 c.restore()
             }
             val r = radio * 0.28f
-            val flecha = Path().apply {
+            val flecha = aguja.apply {
+                rewind()
                 moveTo(0f, -r)
                 lineTo(r * 0.62f, r * 0.85f)
                 lineTo(0f, r * 0.45f)
@@ -231,7 +263,7 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
             mostrarBrujula && !apaisado -> 54f * baseEscala + minOf(h * 0.22f, w * 0.50f) + 14f * baseEscala
             else -> 58f * baseEscala
         }
-        val pieY = h - 54f * baseEscala
+        val pieY = h - 54f * esc
 
         val tamPrincipal = (if (principal.length > 34) 20f else 25f) * esc
         val y1 = linea(c, principal, tamPrincipal, yInicio, colorTexto, ancho, margen, true, 3)
@@ -240,13 +272,13 @@ class PantallaJuego(ctx: Context, val ordenar: (Orden, Float) -> Unit) : View(ct
             "${br.optString("cardinal").uppercase()} ${br.optDouble("rumbo", 0.0).roundToInt()}°  ·  $posicion"
         } else posicion
         val y2 = linea(c, posTxt, 14.5f * esc, y1 + 8f * baseEscala, colorTitulo, ancho, margen, true, 2)
-        val lineasDetalle = ((pieY - y2 - 12f) / (21f * esc)).toInt().coerceIn(2, 10)
-        linea(c, detalle, 16f * esc, y2 + 10f * baseEscala, colorTexto, ancho, margen, false, lineasDetalle)
+        val lineasDetalle = ((pieY - y2 - 12f) / (21f * esc)).toInt().coerceIn(0, 10)
+        if (lineasDetalle > 0) linea(c, detalle, 16f * esc, y2 + 10f * baseEscala, colorTexto, ancho, margen, false, lineasDetalle)
 
         // Banda inferior con pista de gestos
         tinta.style = Paint.Style.FILL
         tinta.color = colorBanda
         c.drawRect(0f, pieY, w, h, tinta)
-        linea(c, gesto, 13f * baseEscala, pieY + 8f * baseEscala, colorEstado, w - margen * 2, margen, true, 2)
+        linea(c, gesto, 13f * esc, pieY + 8f * baseEscala, colorEstado, w - margen * 2, margen, true, 2)
     }
 }

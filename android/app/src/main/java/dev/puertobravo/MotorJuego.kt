@@ -218,12 +218,19 @@ class MotorJuego(
     }
 
     fun importarArchivo(ruta: String, nombre: String, callback: (String) -> Unit) {
-        if (!estaListo()) return
+        val temporal = java.io.File(ruta)
+        if (!estaListo()) {
+            temporal.delete()
+            callback("No se pudo importar. El juego no está listo.")
+            return
+        }
         hilo.execute {
             val res = try {
                 puente?.callAttr("importar_archivo", ruta, nombre)?.toString() ?: "No se pudo importar."
             } catch (e: Exception) {
                 "Error al importar: ${e.message}"
+            } finally {
+                temporal.delete()
             }
             principal.post { if (!cerrado.get()) callback(res) }
         }

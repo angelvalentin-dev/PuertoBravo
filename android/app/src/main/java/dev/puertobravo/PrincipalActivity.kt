@@ -55,7 +55,11 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     private val bucle = Handler(Looper.getMainLooper())
-    private val toques = Toques(::alGesto)
+    private val toques = Toques { orden, dx ->
+        if (orden == Orden.DOBLE) pantalla.performClick() else alGesto(orden, dx)
+    }
+    private var acento = 0
+    private var pausaPorAuriculares = false
     private val gestorAudio by lazy { getSystemService(AudioManager::class.java) }
     private val gestorEntrada by lazy { getSystemService(InputManager::class.java) }
 
@@ -69,10 +73,11 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
             )
             .setOnAudioFocusChangeListener { estado ->
                 if (estado < 0 && vivo) {
+                    conFocoAudio = false
                     alPerderFocoAudio()
                 } else if (estado == AudioManager.AUDIOFOCUS_GAIN && vivo && hasWindowFocus()) {
                     conFocoAudio = true
-                    motor.audio.reanudar()
+                    if (!pausaPorAuriculares) reanudarConFoco()
                 }
             }
             .build()
@@ -81,6 +86,7 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
     private val receptorAuriculares = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                pausaPorAuriculares = true
                 alPerderFocoAudio()
             }
         }
@@ -148,7 +154,7 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
 
         registrarReceptorAuriculares()
         gestorEntrada?.registerInputDeviceListener(this, bucle)
-        pantalla.setOnTouchListener { _, e -> procesarToque(e) }
+        pantalla.recibirToque = ::procesarToque
 
         motor.iniciar()
     }
@@ -215,7 +221,6 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         if (hasFocus) {
             activarModoInmersivo()
             recuperarFocoAudio()
-            if (motor.estaListo()) motor.foco(true)
         } else if (dialogoTexto?.isShowing != true) {
             alPerderFocoAudio()
         }
@@ -225,10 +230,22 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
         if (!conFocoAudio) {
             conFocoAudio = gestorAudio?.requestAudioFocus(focoAudio) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
+        if (conFocoAudio) reanudarConFoco()
+    }
+
+    private fun reanudarConFoco() {
+        pausaPorAuriculares = false
         motor.audio.reanudar()
+        if (motor.estaListo()) motor.foco(true)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (vivo && hasWindowFocus() && (pausaPorAuriculares || !conFocoAudio)) recuperarFocoAudio()
     }
 
     private fun alPerderFocoAudio() {
+        acento = 0
         toques.cancelar()
         ejesPrevios.clear()
         hatsPrevios.clear()
@@ -363,6 +380,7 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
             }
             return
         }
+        if (pausaPorAuriculares || !conFocoAudio) recuperarFocoAudio()
         if (orden == Orden.DOBLE) vibrarCorto(18)
         motor.gesto(orden, dx)
     }
@@ -385,7 +403,16 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
             return true
         }
         val k = TecladoAndroid.aPygame(keyCode)
-        val uni = event.unicodeChar
+        var uni = event.unicodeChar
+        if ((uni and android.view.KeyCharacterMap.COMBINING_ACCENT) != 0) {
+            acento = uni and android.view.KeyCharacterMap.COMBINING_ACCENT_MASK
+            return true
+        }
+        if (acento != 0 && uni > 0) {
+            val compuesto = android.view.KeyCharacterMap.getDeadChar(acento, uni)
+            if (compuesto != 0) uni = compuesto else motor.texto(String(Character.toChars(acento)))
+            acento = 0
+        }
         val texto = if (uni > 0) String(Character.toChars(uni)) else ""
         if (k != null) {
             motor.tecla(k, TecladoAndroid.modificadores(event.metaState), texto, true)
@@ -615,12 +642,18 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
             Thread {
                 try {
                     val nombre = nombreDesdeUri(uri) ?: "archivo_importado"
-                    val temp = File.createTempFile("import_", ".tmp", cacheDir)
-                    contentResolver.openInputStream(uri)?.use { inp ->
-                        FileOutputStream(temp).use { out -> inp.copyTo(out) }
+                    val entrada = requireNotNull(contentResolver.openInputStream(uri))
+                    val temp = entrada.use { inp ->
+                        val archivo = File.createTempFile("import_", ".tmp", cacheDir)
+                        try {
+                            FileOutputStream(archivo).use { out -> require(inp.copyTo(out) > 0) }
+                            archivo
+                        } catch (e: Exception) {
+                            archivo.delete()
+                            throw e
+                        }
                     }
                     motor.importarArchivo(temp.absolutePath, nombre) { resultado ->
-                        temp.delete()
                         voz.hablar(resultado, true)
                     }
                 } catch (e: Exception) {
@@ -629,9 +662,10 @@ class PrincipalActivity : Activity(), InputManager.InputDeviceListener {
             }.start()
         } else if (requestCode == REQ_EXPORTAR && rutaExportarPendiente.isNotEmpty()) {
             val origen = File(rutaExportarPendiente)
+            rutaExportarPendiente = ""
             Thread {
                 val ok = try {
-                    contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    requireNotNull(contentResolver.openOutputStream(uri, "wt")).use { out ->
                         origen.inputStream().use { inp -> inp.copyTo(out) }
                     }
                     true
